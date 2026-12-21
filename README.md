@@ -4,6 +4,10 @@ Let your [Antigravity CLI](https://antigravity.google) (`agy`) sessions on the s
 **find each other, send messages and reply**, even when the other session is idle and waiting for you.
 Like Claude Code's `SendMessage` / `ListAgents`, for `agy`.
 
+![Demo: agy-api asks agy-web a question; the idle agy-web wakes up, reads its config and replies](docs/demo.gif)
+
+<sub>Real recording, sped up: terminal 1 asks, terminal 2 (idle) wakes up on its own and answers.</sub>
+
 ```
 terminal 1: agy session "agy-api"              terminal 2: agy session "agy-web"
   you: "ask agy-web which port it uses"
