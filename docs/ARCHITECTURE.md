@@ -1,0 +1,120 @@
+# Architecture
+
+## Goal and constraints
+
+Sessions of `agy` on one computer should list each other, exchange messages and reply, **including when the
+receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
+
+| Fact | Consequence |
+|---|---|
+| Plugins can ship an MCP server, hooks and rules | Tools + auto-start fit in one plugin |
+| MCP servers run outside the sandbox but get **no** agy credentials | They can write files, not push into a conversation |
+| Agent shell commands run in a **sandbox** (own network namespace, no network) | They can't call agy's local server |
+| A **background command finishing wakes the idle agent** with its output | This is the wake-up mechanism |
+| `/tmp` is shared between the sandbox and the host | The mailbox lives there |
+| The CLI doesn't run sidecars | No always-on helper process per plugin |
+
+## Components (all in `plugin/agy-mail/`)
+
+```
+             ┌──────────────── agy process (one per terminal) ────────────────┐
+             │                                                                │
+  hooks.json ─► session-start hook ── registers + "start your listener" note  │
+             │                                                                │
+ mcp_config ─► MCP server  `agy_mail.py mcp`   (outside sandbox)              │
+             │    list_agents · send_message · read_messages · set_name       │
+             │                         │ writes                               │
+             │  agent ── background ── listener `agy_mail.py wait` (sandboxed)│
+             │            command          │ polls 1/s, says "mail", exits    │
+             └─────────────────────────────┼──────────────────────────────────┘
+                                           ▼
+                     /tmp/agy-mail-<uid>/   (0700, owned by the user)
+                       agents/<conversation>.json    name, cwd, agy pid
+                       agents/<conversation>.listen  listener heartbeat
+                       inbox/<conversation>/<time>-<rand>.json   signed messages
+
+                     ~/.config/agy-mail/   (0700; hidden from agy's sandbox)
+                       key                          32-byte HMAC key, 0600
+                       seen-<conversation>.json     ids already delivered (replay check)
+```
+
+| Piece | Lifetime | Job |
+|---|---|---|
+| `hooks.json` → `session-start` | once per conversation | Find the agy pid (parent chain), write the registry entry, inject a one-line system note: start the listener |
+| `mcp_config.json` → `mcp` | one per agy process | `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
+| `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
+| `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "N new message(s): call read_messages, then restart me" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
+
+## Flows
+
+**Send to an idle session**
+
+1. A's agent calls `send_message(to="agy-b", message=...)`.
+2. A's MCP server resolves `agy-b` in the registry (pid must be alive), checks limits, signs the message
+   (HMAC over id, sender name and conversation, receiver conversation, time, text) and writes
+   `inbox/<B conv>/<id>.json` atomically (temp file + rename).
+3. B's listener sees the file within 1 s, prints "1 new message, call read_messages" and exits.
+4. agy wakes B's agent; it calls `read_messages`. B's MCP server claims each file (rename, so two readers never
+   both get it), checks signature, receiver, file name, age (< 24 h) and that the id is new, and returns the
+   verified messages. B answers with `send_message` and starts the listener again.
+5. The answer reaches A the same way.
+
+**Discovery and liveness**: the registry entry holds the agy pid; entries whose pid is gone are removed when
+anyone lists (with their inbox), and a pid only counts if it belongs to an `agy` process (pid reuse). `listening` = heartbeat younger than 15 s. One entry per agy process: after `/new` the old
+conversation's entry is replaced and the name is kept. `list_agents` shows a short id per session, which `send_message` also accepts, in case two sessions end up with the same name.
+
+## Design decisions
+
+| Decision | Why | Rejected alternative |
+|---|---|---|
+| Exit-to-wake listener | Uses agy's own background-task wake-up; works inside the sandbox; zero tokens while idle | `agentapi send-message` into the conversation: needs the session's credentials, which MCP servers don't get and sandboxed commands can't use without a sandbox bypass |
+| Files in `/tmp` | Only shared place reachable from both the MCP server and the sandboxed listener | Unix sockets / local server: not reachable from the sandbox |
+| Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
+| Session-start hook | Session reachable without the user asking for it | Rule alone: only starts when the agent first decides to |
+| Python stdlib, one file | Easy to audit, nothing to install | Node/Go: extra runtime or build |
+| Not built on agent-bridge / comms | They wake agy via `agentapi` (fails from MCP on agy 1.6.1) or edit other tools' settings | See [research/01](research/01-prior-art-and-extension-points.md) |
+
+## Security model
+
+Trust boundary: everything runs as **your** user on **one** computer. Other users can't read or write the
+mailbox (0700 dirs, owner checked). Inside your user, a sandboxed command of *any* agy session can write to
+`/tmp`, so the mailbox is treated as untrusted input:
+
+- No code is run from `/tmp`; the listener runs from the installed plugin with `python3 -I`.
+- Every file operation goes through directory fds opened `O_NOFOLLOW`; message and registry files are created
+  `O_EXCL|O_NOFOLLOW` (temp file + rename); files are read `O_NONBLOCK` and only if regular; only expected file
+  names are touched; nothing follows symlinks.
+- **Signed messages.** Every message carries an HMAC-SHA256 signature made with a key in
+  `~/.config/agy-mail/key`. agy's sandbox sees a reduced, read-only `~/.config` without that folder (probed:
+  [research/07](research/07-signed-messages.md)), so a sandboxed command can't read the key, plant one, or
+  forge a sender. Only the MCP servers (outside the sandbox) sign and verify; the listener never shows a body
+  or sender, so an unverified message can't even reach the agent's context. Copies of real messages are
+  rejected: wrong receiver, renamed file, older than 24 h, or an id already delivered (kept on disk, so a
+  restart doesn't reopen replays). Names read back from the registry are re-checked for uniqueness.
+- Messages are returned as one JSON record each (a body can't fake a header); names are limited to
+  `[A-Za-z0-9._-]{1,40}`; messages max 4 KB.
+- Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.
+  agy's normal permissions still apply to whatever the receiver does.
+- Rate limits stop agent ping-pong loops: 10 per receiver / 20 total per 10 minutes per sender. They live in each
+  session's mail server (reset on agy restart) and don't stop a program writing inbox files directly, so the
+  `read_messages` returns at most 20 verified messages per call (rejected files don't count).
+- A malformed MCP request gets a JSON-RPC error; it can't stop the mail server.
+- No Antigravity token, address or account data is read, stored or used.
+
+**Outside the model**: programs of your user that run **outside** agy's sandbox can read the key, like any
+of your files; message bodies in `/tmp` are readable by your own sandboxed commands (no secrecy between your
+own sessions). A sandboxed command can still delete or flood inbox files (denial of service, not forgery).
+
+## Costs
+
+| | |
+|---|---|
+| Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU (one directory check per second); mail server ≈ 13 MB. Flat over 9,000 calls / 60 s (no leak) |
+| Per session | ≈ 300 tokens: rule ≈ 140 + tool descriptions ≈ 160 |
+| Per conversation | ≈ 60-token start-up note + one tool call to start the listener |
+| Per delivery | ≈ 70 tokens + the message(s) + one `read_messages` tool call, plus the agent's turn to read and answer |
+
+## Roadmap
+
+- agy ↔ Claude Code messaging.
+- macOS support (replace `/proc` lookups).

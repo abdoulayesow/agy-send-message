@@ -1,0 +1,5 @@
+{
+  "name": "agy-mail",
+  "version": "0.4.0",
+  "description": "Messages between agy sessions on this computer: list, send, and wake an idle session."
+}

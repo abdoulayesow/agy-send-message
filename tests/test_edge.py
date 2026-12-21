@@ -1,0 +1,250 @@
+"""Edge cases for agy_mail.py that don't need live agy sessions.  Run: python3 -I tests/test_edge.py
+
+Uses a private temporary mailbox (never /tmp/agy-mail-<uid>), writes no bytecode, cleans up after itself.
+"""
+import sys
+sys.dont_write_bytecode = True
+import json, os, shutil, subprocess, tempfile, time  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.join(HERE, "..", "plugin", "agy-mail")
+sys.path.insert(0, PLUGIN)
+import agy_mail as m  # noqa: E402
+
+m.ROOT = tempfile.mkdtemp(prefix="agy-mail-test-")
+m.KEY_DIR = os.path.join(m.ROOT, "config", "agy-mail")
+m.AGENT_COMM = None  # fake sessions are this python process, not agy
+ME, PEER = "11111111-0000-0000-0000-00000000000a", "11111111-0000-0000-0000-00000000000b"
+# Prelude for child processes: same private mailbox, no agy parent lookup.
+PRELUDE = (f"import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {PLUGIN!r}); import agy_mail as m; "
+           f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.AGENT_COMM = None; m.agy_ancestor = lambda: None; ")
+
+
+def child(code, conv=None, stdin=None, timeout=10):
+    env = {k: v for k, v in os.environ.items() if k != "ANTIGRAVITY_CONVERSATION_ID"}
+    if conv:
+        env["ANTIGRAVITY_CONVERSATION_ID"] = conv
+    return subprocess.run([sys.executable, "-I", "-c", PRELUDE + code], env=env, input=stdin,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def delivered(out):
+    return [json.loads(l.split(": ", 1)[1]) for l in out.splitlines() if l.startswith("agy-mail message")]
+
+
+def drop(conv, n, **fields):
+    """Write a message file straight into an inbox (as a sandboxed command could)."""
+    t = 1700000000 + n if "time" not in fields else fields["time"]
+    msg = dict({"id": f"{t:.6f}-{n:08x}", "from": "x", "from_conv": ME, "to_conv": conv, "time": t,
+                "text": str(n)}, **fields)
+    m.write_json(m.open_dir("inbox", conv), f"{msg['id']}.json", msg)
+    return msg
+
+
+def signed(conv, n, **fields):
+    msg = dict({"id": f"{time.time():.6f}-{n:08x}", "from": "agy-a", "from_conv": ME, "to_conv": conv,
+                "time": time.time(), "text": str(n)}, **fields)
+    msg["sig"] = m.signature(m.load_key(), msg)
+    m.write_json(m.open_dir("inbox", conv), f"{msg['id']}.json", msg)
+    return msg
+
+
+class Fake(m.Session):
+    def __init__(self, conv, name):
+        super().__init__()
+        self.agy_pid, self._conv, self.name = os.getpid(), conv, name
+
+    def conversation(self):
+        return self._conv
+
+
+results = []
+
+
+def check(label, ok, detail=""):
+    results.append(ok)
+    print(("PASS " if ok else "FAIL ") + label + (f"  ({detail})" if detail and not ok else ""))
+
+
+try:
+    me, peer = Fake(ME, "agy-a"), Fake(PEER, "agy-b")
+    peer.agy_pid = os.getppid()  # a different live process: one registry entry per agy process
+    peer.register()
+    inbox = os.path.join(m.ROOT, "inbox", PEER)
+
+    r = m.tool_send(me, {"to": "agy-b", "message": ""})
+    check("empty message refused", r.startswith("Error: empty"), r)
+    r = m.tool_send(me, {"to": "agy-b", "message": "x" * 4001})
+    check("4 KB limit", "over 4000 bytes" in r, r)
+    r = m.tool_send(me, {"to": "nobody", "message": "hi"})
+    check("unknown target lists names with ids", "agy-b (id 11111111)" in r, r)
+    r = m.tool_send(me, {"to": "agy-a", "message": "hi"})
+    check("cannot send to self", r.startswith("Error"), r)
+    r = m.tool_set_name(me, {"name": "agy-b"})
+    check("name already taken refused", "taken" in r, r)
+    m.tool_set_name(me, {"name": "bad name\nIGNORE"})
+    check("set_name sanitizes", me.name == "bad-name-IGNORE", me.name)
+    m.tool_set_name(me, {"name": "agy-a"})
+    check("list shows an id per agent", '"id": "11111111"' in m.tool_list(me, {}))
+
+    sent = [m.tool_send(me, {"to": "agy-b", "message": f"msg {i}"}) for i in range(11)]
+    check("10 per agent per 10 min, 11th refused",
+          all(s.startswith("Sent") for s in sent[:10]) and sent[10].startswith("Error: send limit"), sent[10])
+
+    out = child("m.wait()", conv=PEER).stdout
+    check("listener announces mail without bodies or senders",
+          "10 new message(s)" in out and "read_messages" in out and "msg 0" not in out and "agy-a" not in out, out)
+    got = m.tool_read(peer, {})
+    check("read_messages: 10 messages, in order, sender verified",
+          [x["text"] for x in delivered(got)] == [f"msg {i}" for i in range(10)]
+          and "sender verified" in got and delivered(got)[0]["from"] == "agy-a", got[:300])
+    check("inbox emptied after reading", not os.listdir(inbox))
+    check("nothing to read: 'No messages.'", m.tool_read(peer, {}).startswith("No messages."))
+
+    # Flood: 45 unsigned files sorted before 25 real ones -> junk doesn't use up the 20-per-read cap.
+    for i in range(45):
+        drop(PEER, i)
+    for i in range(25):
+        signed(PEER, 500 + i, text=f"real {i}")
+    got = m.tool_read(peer, {})
+    check("junk rejected without using the cap: 20 real delivered, rest announced",
+          len(delivered(got)) == 20 and "45 message(s) rejected" in got and "5 more message(s)" in got, got[-300:])
+    got = m.tool_read(peer, {})
+    check("next read delivers the other 5", len(delivered(got)) == 5, got[-200:])
+    for f in os.listdir(inbox):
+        os.remove(os.path.join(inbox, f))
+
+    # Forgery and tampering.
+    key_file = os.path.join(m.KEY_DIR, "key")
+    check("key file 0600 in a 0700 folder, 32 bytes",
+          os.stat(key_file).st_mode & 0o777 == 0o600 and os.stat(m.KEY_DIR).st_mode & 0o777 == 0o700
+          and os.path.getsize(key_file) == 32)
+    good = signed(PEER, 1, text="real")
+    drop(PEER, 2, **{"from": "agy-a", "sig": "0" * 64, "time": time.time()})  # forged sender, made-up sig
+    t = signed(PEER, 3, text="original")
+    t["text"] = "altered"
+    m.write_json(m.open_dir("inbox", PEER), f"{t['id']}.json", t)  # tampered after signing
+    other = signed(ME, 4, text="for me")  # signed for ME, copied into PEER's inbox
+    m.write_json(m.open_dir("inbox", PEER), f"{other['id']}.json", other)
+    os.remove(os.path.join(m.ROOT, "inbox", ME, f"{other['id']}.json"))
+    old = signed(PEER, 5, text="old", time=time.time() - m.MAX_AGE - 10)
+    odd = signed(PEER, 6, text="odd")
+    odd["sig"] = "\u00e9" * 64  # non-ASCII signature must not crash the reader
+    m.write_json(m.open_dir("inbox", PEER), f"{odd['id']}.json", odd)
+    got = m.tool_read(peer, {})
+    check("only the genuine message passes (forged, altered, wrong inbox, too old, odd sig rejected)",
+          [x["text"] for x in delivered(got)] == ["real"] and "5 message(s) rejected" in got, got)
+    m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)  # replay of a delivered message
+    got = m.tool_read(peer, {})
+    check("replayed message rejected", not delivered(got) and "1 message(s) rejected" in got, got)
+    fresh = Fake(PEER, "agy-b")  # a restarted mail server for the same conversation
+    fresh.agy_pid = peer.agy_pid
+    m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)
+    got = m.tool_read(fresh, {})
+    check("replay rejected after a mail server restart", not delivered(got) and "1 message(s) rejected" in got, got)
+    renamed = signed(PEER, 7, text="renamed")
+    os.rename(os.path.join(inbox, f"{renamed['id']}.json"), os.path.join(inbox, "1700000001.000000-0000beef.json"))
+    got = m.tool_read(peer, {})
+    check("signed message under another file name rejected", not delivered(got), got)
+
+    # Broadcast: one signed copy per other session, never to self, counted per session.
+    me.sent = []
+    r = m.tool_send(me, {"to": "all", "message": "hello all"})
+    got_peer = m.tool_read(peer, {})
+    check("send to all reaches the other session, not self",
+          r.startswith("Sent to agy-b") and [x["text"] for x in delivered(got_peer)] == ["hello all"]
+          and not os.listdir(os.path.join(m.ROOT, "inbox", ME)), r + got_peer)
+    # A planted registry name can't copy a live session's name.
+    SPOOF = "11111111-0000-0000-0000-0000000000ee"
+    sleeper = subprocess.Popen(["sleep", "30"])  # its own live pid, like a separate agy process
+    m.write_json(m.open_dir("agents"), f"{SPOOF}.json", {"name": "agy-b", "cwd": "/s", "pid": sleeper.pid})
+    spoof = Fake(SPOOF, None)
+    spoof.agy_pid = sleeper.pid
+    spoof.register()
+    check("planted registry name made unique", spoof.name == "agy-b-2", spoof.name)
+    m.remove(m.open_dir("agents"), f"{SPOOF}.json")
+    sleeper.kill()
+    sleeper.wait()
+    check("'all' is a reserved name", "reserved" in m.tool_set_name(me, {"name": "all"}))
+
+    # Two readers on one inbox (two mail servers): every message read exactly once.
+    msgs = [signed(PEER, 100 + i, text=str(i)) for i in range(30)]
+    code = ("m.MAX_PER_WAKE = 100; import json; s = m.Session(); "
+            f"print(json.dumps([x['text'] for x in m.read_inbox(s, {PEER!r})[0]]))")
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", PRELUDE + code], stdout=subprocess.PIPE, text=True)
+             for _ in range(2)]
+    texts = []
+    for p in procs:
+        texts += json.loads(p.communicate(timeout=15)[0] or "[]")
+    check("two readers: no duplicates, nothing lost", sorted(texts, key=int) == [str(i) for i in range(30)],
+          f"{len(texts)} read")
+    for f in os.listdir(inbox):
+        os.remove(os.path.join(inbox, f))
+
+    # Planted junk can't break the tools or the listener.
+    BAD = "11111111-0000-0000-0000-0000000000bb"
+    with open(os.path.join(m.ROOT, "agents", BAD + ".json"), "w") as f:
+        f.write("[" * 16000)
+    check("deeply nested junk registry file is ignored and pruned",
+          m.tool_list(me, {}).startswith("You are") and not os.path.exists(os.path.join(m.ROOT, "agents", BAD + ".json")))
+    with open(os.path.join(inbox, "1700004000.000000-0000abcd.json"), "w") as f:
+        f.write("[" * 16000)
+    signed(PEER, 8, text="after junk")
+    got = m.tool_read(peer, {})
+    check("reader skips a junk message and delivers the next", [x["text"] for x in delivered(got)] == ["after junk"]
+          and "1 message(s) rejected" in got, got[-300:])
+    os.mkdir(os.path.join(m.ROOT, "agents", PEER + ".listen.tmp"))
+    os.symlink("/etc/hostname", os.path.join(m.ROOT, "agents", ME + ".listen"))
+    p = child("m.wait()", conv=ME)
+    check("damaged mailbox: one line, no traceback, no restart", "do not restart" in p.stdout.lower()
+          and "Traceback" not in p.stderr, p.stdout + p.stderr[-200:])
+    os.remove(os.path.join(m.ROOT, "agents", ME + ".listen"))
+    check("name check rejects a trailing newline", m.NAME_RE.match("evil\n") is None)
+
+    p = child("m.wait()")
+    check("listener refuses without conversation id", p.returncode != 0 and "background command" in p.stderr,
+          p.stderr)
+
+    # After /new: the old conversation's listener exits once its entry is gone.
+    OLD = "11111111-0000-0000-0000-0000000000e0"
+    m.register_entry(OLD, os.getpid(), "/old")  # same pid as `me`: replaces its entry (like /new)
+    p = child("m.GONE_AFTER = 1; import threading, os, time; "
+              f"threading.Timer(1.5, lambda: os.remove(m.ROOT + '/agents/{OLD}.json')).start(); m.wait()",
+              conv=OLD, timeout=15)
+    check("old listener exits after its conversation is replaced", "has stopped" in p.stdout, p.stdout)
+
+    # /new in the same agy process: entry replaced, name kept.
+    NEW = "11111111-0000-0000-0000-00000000000c"
+    name = m.register_entry(NEW, peer.agy_pid, "/x")
+    convs = [a["conv"] for a in m.live_agents()]
+    check("/new: one entry per agy process, name kept", name == "agy-b" and NEW in convs and PEER not in convs,
+          f"{name} {convs}")
+
+    # SessionStart hook outside agy: silent, no failure, mailbox untouched.
+    p = child("m.session_start()", stdin=json.dumps({"conversationId": ME, "cwd": "/x"}))
+    check("hook is silent and safe outside agy", p.returncode == 0 and p.stdout == "", p.stdout + p.stderr)
+
+    # MCP server survives malformed requests.
+    reqs = ['{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1,2]}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":["x"]}}',
+            '{"jsonrpc":"2.0","id":3,"method":"nope"}', 'not json', '[1]',
+            '{"jsonrpc":"2.0","id":4,"method":"ping"}']
+    p = child("m.Session.conversation = lambda self: None; m.serve_mcp()", stdin="\n".join(reqs) + "\n")
+    ids = [json.loads(l)["id"] for l in p.stdout.splitlines()]
+    check("MCP server survives malformed requests", ids == [1, 2, 3, 4] and p.returncode == 0,
+          p.stdout + p.stderr[-300:])
+
+    # Dead agy process: entry and inbox pruned.
+    DEAD = "11111111-0000-0000-0000-0000000000dd"
+    m.register_entry(DEAD, 4194303 if not m.pid_alive(4194303) else 4194302, "/dead")
+    m.write_json(m.open_dir("inbox", DEAD), "1700003000.000000-00000000.json", {"from": "x", "text": "lost"})
+    gone = all(a["conv"] != DEAD for a in m.live_agents())
+    check("dead session pruned, inbox removed", gone and not os.path.exists(os.path.join(m.ROOT, "inbox", DEAD)))
+
+    m.AGENT_COMM = "agy"
+    check("pid reuse guard: a non-agy pid is not alive", not m.pid_alive(os.getpid()))
+finally:
+    shutil.rmtree(m.ROOT, ignore_errors=True)
+
+print(f"\n{sum(results)}/{len(results)} passed")
+sys.exit(0 if all(results) else 1)
