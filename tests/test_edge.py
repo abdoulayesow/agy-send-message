@@ -14,10 +14,11 @@ import agy_mail as m  # noqa: E402
 m.ROOT = tempfile.mkdtemp(prefix="agy-mail-test-")
 m.KEY_DIR = os.path.join(m.ROOT, "config", "agy-mail")
 m.AGENT_COMM = None  # fake sessions are this python process, not agy
+m.held = lambda pid, conv: True  # ... and hold no agy presence lock
 ME, PEER = "11111111-0000-0000-0000-00000000000a", "11111111-0000-0000-0000-00000000000b"
 # Prelude for child processes: same private mailbox, no agy parent lookup.
 PRELUDE = (f"import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {PLUGIN!r}); import agy_mail as m; "
-           f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.AGENT_COMM = None; m.agy_ancestor = lambda: None; ")
+           f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.AGENT_COMM = None; m.held = lambda pid, conv: True; m.agy_ancestor = lambda: None; ")
 
 
 def child(code, conv=None, stdin=None, timeout=10):
@@ -147,6 +148,31 @@ try:
     got = m.tool_read(peer, {})
     check("signed message under another file name rejected", not delivered(got), got)
 
+    # Large seen list (> 16 KB) still blocks replays; a damaged one fails closed without losing mail.
+    m.seen_ids(PEER, {f"{1700000000 + i}.000000-{i:08x}": time.time() for i in range(1000)})
+    big = os.path.getsize(os.path.join(m.KEY_DIR, f"seen-{PEER}.json"))
+    m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)
+    again = Fake(PEER, "agy-b")
+    again.agy_pid = peer.agy_pid
+    got = m.tool_read(again, {})
+    check("replay rejected with a 1000-id seen list", big > 16384 and not delivered(got) and "rejected" in got,
+          f"{big} {got}")
+    seen_file = os.path.join(m.KEY_DIR, f"seen-{PEER}.json")
+    saved = open(seen_file).read()
+    with open(seen_file, "w") as f:
+        f.write("{broken")
+    keep = signed(PEER, 9, text="kept")
+    try:
+        m.tool_read(peer, {})
+        failed_closed = False
+    except SystemExit as e:
+        failed_closed = "damaged" in str(e)
+    check("damaged seen list: refuses to deliver, message kept",
+          failed_closed and os.path.exists(os.path.join(inbox, f"{keep['id']}.json")))
+    with open(seen_file, "w") as f:
+        f.write(saved)
+    os.remove(os.path.join(inbox, f"{keep['id']}.json"))
+
     # Broadcast: one signed copy per other session, never to self, counted per session.
     me.sent = []
     r = m.tool_send(me, {"to": "all", "message": "hello all"})
@@ -154,18 +180,30 @@ try:
     check("send to all reaches the other session, not self",
           r.startswith("Sent to agy-b") and [x["text"] for x in delivered(got_peer)] == ["hello all"]
           and not os.listdir(os.path.join(m.ROOT, "inbox", ME)), r + got_peer)
-    # A planted registry name can't copy a live session's name.
+    # Names and the session list come only from the trusted folder, never from /tmp.
     SPOOF = "11111111-0000-0000-0000-0000000000ee"
     sleeper = subprocess.Popen(["sleep", "30"])  # its own live pid, like a separate agy process
     m.write_json(m.open_dir("agents"), f"{SPOOF}.json", {"name": "agy-b", "cwd": "/s", "pid": sleeper.pid})
+    check("planted /tmp registry entry is ignored", all(a["conv"] != SPOOF for a in m.live_agents()))
     spoof = Fake(SPOOF, None)
     spoof.agy_pid = sleeper.pid
     spoof.register()
-    check("planted registry name made unique", spoof.name == "agy-b-2", spoof.name)
-    m.remove(m.open_dir("agents"), f"{SPOOF}.json")
+    check("new session gets a default name, not a planted one", spoof.name not in ("agy-b", "agy-a"), spoof.name)
+    check("a live session's name can't be taken", "taken" in m.tool_set_name(spoof, {"name": "agy-b"}))
     sleeper.kill()
     sleeper.wait()
+    check("an ended session's name is free again", m.tool_set_name(me, {"name": spoof.name}).startswith("You are"))
+    m.tool_set_name(me, {"name": "agy-a"})
     check("'all' is a reserved name", "reserved" in m.tool_set_name(me, {"name": "all"}))
+
+    # Five sessions starting at once in one folder: five different names.
+    code = ("import time; s = m.Session(); s.agy_pid = __import__('os').getpid(); s.conversation = lambda: CONV; "
+            "s.cwd = lambda: '/race'; s.register(); print(s.name, flush=True); time.sleep(3)")
+    racers = [subprocess.Popen([sys.executable, "-I", "-c", PRELUDE + code.replace(
+        "CONV", repr(f"22222222-0000-0000-0000-00000000000{i}"))], stdout=subprocess.PIPE, text=True) for i in range(5)]
+    names = [p.communicate(timeout=20)[0].strip() for p in racers]
+    check("5 sessions starting at once get 5 different names", len(set(names)) == 5 and all(names), names)
+    m.live_agents()  # racers exited: cleaned up
 
     # Two readers on one inbox (two mail servers): every message read exactly once.
     msgs = [signed(PEER, 100 + i, text=str(i)) for i in range(30)]
@@ -183,10 +221,9 @@ try:
 
     # Planted junk can't break the tools or the listener.
     BAD = "11111111-0000-0000-0000-0000000000bb"
-    with open(os.path.join(m.ROOT, "agents", BAD + ".json"), "w") as f:
+    with open(os.path.join(m.KEY_DIR, "sessions", BAD + ".json"), "w") as f:
         f.write("[" * 16000)
-    check("deeply nested junk registry file is ignored and pruned",
-          m.tool_list(me, {}).startswith("You are") and not os.path.exists(os.path.join(m.ROOT, "agents", BAD + ".json")))
+    check("deeply nested junk session record is ignored", m.tool_list(me, {}).startswith("You are agy-a"))
     with open(os.path.join(inbox, "1700004000.000000-0000abcd.json"), "w") as f:
         f.write("[" * 16000)
     signed(PEER, 8, text="after junk")
@@ -207,7 +244,7 @@ try:
 
     # After /new: the old conversation's listener exits once its entry is gone.
     OLD = "11111111-0000-0000-0000-0000000000e0"
-    m.register_entry(OLD, os.getpid(), "/old")  # same pid as `me`: replaces its entry (like /new)
+    m.write_json(m.open_dir("agents"), f"{OLD}.json", {"name": "old"})
     p = child("m.GONE_AFTER = 1; import threading, os, time; "
               f"threading.Timer(1.5, lambda: os.remove(m.ROOT + '/agents/{OLD}.json')).start(); m.wait()",
               conv=OLD, timeout=15)
@@ -215,10 +252,11 @@ try:
 
     # /new in the same agy process: entry replaced, name kept.
     NEW = "11111111-0000-0000-0000-00000000000c"
-    name = m.register_entry(NEW, peer.agy_pid, "/x")
+    peer._conv = NEW
+    peer.register()
     convs = [a["conv"] for a in m.live_agents()]
-    check("/new: one entry per agy process, name kept", name == "agy-b" and NEW in convs and PEER not in convs,
-          f"{name} {convs}")
+    check("/new: one entry per agy process, name kept", peer.name == "agy-b" and NEW in convs and PEER not in convs
+          and not os.path.exists(os.path.join(m.ROOT, "agents", PEER + ".json")), f"{peer.name} {convs}")
 
     # SessionStart hook outside agy: silent, no failure, mailbox untouched.
     p = child("m.session_start()", stdin=json.dumps({"conversationId": ME, "cwd": "/x"}))
@@ -236,7 +274,7 @@ try:
 
     # Dead agy process: entry and inbox pruned.
     DEAD = "11111111-0000-0000-0000-0000000000dd"
-    m.register_entry(DEAD, 4194303 if not m.pid_alive(4194303) else 4194302, "/dead")
+    m.write_record(DEAD, "dead", 4194303 if not m.pid_alive(4194303) else 4194302)
     m.write_json(m.open_dir("inbox", DEAD), "1700003000.000000-00000000.json", {"from": "x", "text": "lost"})
     gone = all(a["conv"] != DEAD for a in m.live_agents())
     check("dead session pruned, inbox removed", gone and not os.path.exists(os.path.join(m.ROOT, "inbox", DEAD)))

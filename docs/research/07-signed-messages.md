@@ -29,3 +29,20 @@
 
 After the test the sandbox/a, sandbox/b folders were removed from agy's trusted folders: a new live test
 must trust them again (agy asks on first start).
+
+## 0.5.0 — trusted session list (answer to two automated security reviews + one independent review)
+Problems found in 0.4.0: the seen-id list was read through the 16 KB cap (replays possible again after
+~350 messages/day; fail-open); names, folders and routing came from the /tmp registry (sandbox-writable).
+- Session list now in `~/.config/agy-mail/sessions/<conv>.json` (name, pid), written only by MCP servers.
+  Live = pid is an agy process **and** holds the conversation's presence lock. Folder from `/proc/<pid>/cwd`.
+- Names claimed atomically in `~/.config/agy-mail/names/<name>`, all claims under an `flock` (names.lock).
+- MCP server registers itself every 2 s (helper thread), so sessions appear without a mail tool call; the
+  SessionStart hook only asks the agent to start the listener.
+- A record is deleted only when its agy process is gone (no mail loss on a brief lock gap); a damaged
+  record or claim triggers a full re-register.
+- Seen list: 4 MB cap, merged with memory, a damaged file stops delivery (fail closed).
+- Offline: 40/40 (adds: 1000-id seen list, damaged seen list, planted /tmp entry ignored, 5-way name race).
+
+Live retest (5 sessions, same setup): all registered by themselves with 5 distinct names; list, targeted
+send (only agy-b-2 woke), send to all (4 ACKs) PASS. Planted /tmp entry "agy-b" (fake conversation, live agy
+pid) not listed and not used: the message went to the real agy-b. Forged unsigned message rejected.

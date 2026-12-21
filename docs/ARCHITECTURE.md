@@ -19,29 +19,32 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 ```
              ┌──────────────── agy process (one per terminal) ────────────────┐
              │                                                                │
-  hooks.json ─► session-start hook ── registers + "start your listener" note  │
+  hooks.json ─► session-start hook ── "start your listener" note             │
              │                                                                │
  mcp_config ─► MCP server  `agy_mail.py mcp`   (outside sandbox)              │
              │    list_agents · send_message · read_messages · set_name       │
+             │    + helper thread: registers this session every 2 s           │
              │                         │ writes                               │
              │  agent ── background ── listener `agy_mail.py wait` (sandboxed)│
              │            command          │ polls 1/s, says "mail", exits    │
              └─────────────────────────────┼──────────────────────────────────┘
                                            ▼
                      /tmp/agy-mail-<uid>/   (0700, owned by the user)
-                       agents/<conversation>.json    name, cwd, agy pid
+                       agents/<conversation>.json    marker for the listener (/new detection)
                        agents/<conversation>.listen  listener heartbeat
                        inbox/<conversation>/<time>-<rand>.json   signed messages
 
                      ~/.config/agy-mail/   (0700; hidden from agy's sandbox)
                        key                          32-byte HMAC key, 0600
                        seen-<conversation>.json     ids already delivered (replay check)
+                       sessions/<conversation>.json name + agy pid (the trusted session list)
+                       names/<name>                 name claim (one owner per name)
 ```
 
 | Piece | Lifetime | Job |
 |---|---|---|
-| `hooks.json` → `session-start` | once per conversation | Find the agy pid (parent chain), write the registry entry, inject a one-line system note: start the listener |
-| `mcp_config.json` → `mcp` | one per agy process | `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
+| `hooks.json` → `session-start` | once per conversation | Inject a one-line system note: start the listener |
+| `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
 | `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
 | `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "N new message(s): call read_messages, then restart me" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
 
@@ -50,7 +53,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 **Send to an idle session**
 
 1. A's agent calls `send_message(to="agy-b", message=...)`.
-2. A's MCP server resolves `agy-b` in the registry (pid must be alive), checks limits, signs the message
+2. A's MCP server resolves `agy-b` in the trusted session list, checks limits, signs the message
    (HMAC over id, sender name and conversation, receiver conversation, time, text) and writes
    `inbox/<B conv>/<id>.json` atomically (temp file + rename).
 3. B's listener sees the file within 1 s, prints "1 new message, call read_messages" and exits.
@@ -59,9 +62,13 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
    verified messages. B answers with `send_message` and starts the listener again.
 5. The answer reaches A the same way.
 
-**Discovery and liveness**: the registry entry holds the agy pid; entries whose pid is gone are removed when
-anyone lists (with their inbox), and a pid only counts if it belongs to an `agy` process (pid reuse). `listening` = heartbeat younger than 15 s. One entry per agy process: after `/new` the old
-conversation's entry is replaced and the name is kept. `list_agents` shows a short id per session, which `send_message` also accepts, in case two sessions end up with the same name.
+**Discovery and liveness**: only MCP servers write the session list, in `~/.config/agy-mail/sessions/`. A
+session counts as live only while its pid is an `agy` process **and** that process holds the conversation's
+presence lock; its folder is read from `/proc/<pid>/cwd`. Ended sessions are removed when anyone lists (record,
+name claim, inbox). Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
+share one. `listening` = listener heartbeat in `/tmp` younger than 15 s (a hint only). One record per agy
+process: after `/new` the old conversation's record is removed and the name is kept. `list_agents` also shows a
+short id per session, which `send_message` accepts.
 
 ## Design decisions
 
@@ -81,7 +88,7 @@ mailbox (0700 dirs, owner checked). Inside your user, a sandboxed command of *an
 `/tmp`, so the mailbox is treated as untrusted input:
 
 - No code is run from `/tmp`; the listener runs from the installed plugin with `python3 -I`.
-- Every file operation goes through directory fds opened `O_NOFOLLOW`; message and registry files are created
+- Every file operation goes through directory fds opened `O_NOFOLLOW`; message and marker files are created
   `O_EXCL|O_NOFOLLOW` (temp file + rename); files are read `O_NONBLOCK` and only if regular; only expected file
   names are touched; nothing follows symlinks.
 - **Signed messages.** Every message carries an HMAC-SHA256 signature made with a key in
@@ -90,7 +97,9 @@ mailbox (0700 dirs, owner checked). Inside your user, a sandboxed command of *an
   forge a sender. Only the MCP servers (outside the sandbox) sign and verify; the listener never shows a body
   or sender, so an unverified message can't even reach the agent's context. Copies of real messages are
   rejected: wrong receiver, renamed file, older than 24 h, or an id already delivered (kept on disk, so a
-  restart doesn't reopen replays). Names read back from the registry are re-checked for uniqueness.
+  restart doesn't reopen replays; a damaged list stops delivery instead of failing open).
+- **Nothing in `/tmp` decides who a session is.** Names, folders and the session list come from the hidden
+  folder and `/proc`; a planted `/tmp` entry is ignored.
 - Messages are returned as one JSON record each (a body can't fake a header); names are limited to
   `[A-Za-z0-9._-]{1,40}`; messages max 4 KB.
 - Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.

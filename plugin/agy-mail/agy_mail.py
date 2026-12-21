@@ -6,27 +6,32 @@
   agy_mail.py wait   Listener the agent runs as a background command. Blocks until mail arrives, says so and
                      exits; agy then wakes the idle agent, which reads it with read_messages (exit-to-wake).
 
-Data (no code) lives in /tmp/agy-mail-<uid>/ (0700; /tmp is shared with agy's terminal sandbox):
-  agents/<conv>.json   registry written by the MCP server: name, cwd, agy pid
+Trusted data in ~/.config/agy-mail/ (0700; agy's terminal sandbox can't see it), written only by MCP servers:
+  key                      HMAC-SHA256 signing key
+  sessions/<conv>.json     name + agy pid; live only while that agy process holds the conversation's
+                           presence lock; folder read from /proc/<pid>/cwd
+  names/<name>             name claim (owner conversation): names are unique
+  seen-<conv>.json         ids of delivered messages (replay check)
+Shared data in /tmp/agy-mail-<uid>/ (0700; /tmp is shared with the sandbox, so treated as untrusted):
+  agents/<conv>.json   marker for the listener: "this conversation is still registered"
   agents/<conv>.listen heartbeat touched by the listener while it waits
-  inbox/<conv>/        one JSON file per message; read_messages deletes what it reads
-Sandboxed commands can write there too, so every file operation goes through directory fds opened with
-O_NOFOLLOW, only touches names of the expected form, and never follows links.
-Messages are signed (HMAC-SHA256) with a key in ~/.config/agy-mail/key, which agy's terminal sandbox cannot
-read. Only the MCP servers (outside the sandbox) sign and verify, so a sandboxed command can't forge a sender.
+  inbox/<conv>/        one signed JSON file per message; read_messages verifies and deletes
+Every file operation goes through directory fds opened with O_NOFOLLOW, only touches names of the expected
+form, and never follows links.
 No Antigravity tokens are read, stored or used.
 """
-import hashlib, hmac, json, os, re, secrets, stat, sys, time, uuid
+import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 ROOT = f"/tmp/agy-mail-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-mail")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
 CONV_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 MSG_RE = re.compile(r"^\d{10}\.\d{6}-[0-9a-f]{8}\.json\Z")
-NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}\Z")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\Z")
 MAX_BYTES = 4000          # per message
 MAX_FILE = 16384          # largest JSON file we will read
+MAX_SEEN_FILE = 4 << 20   # seen-id list (trusted folder): ~90,000 ids
 PAIR_LIMIT = 10           # messages to one agent per WINDOW
 TOTAL_LIMIT = 20          # messages to all agents per WINDOW
 WINDOW = 600              # seconds
@@ -80,7 +85,7 @@ def write_json(dfd, name, data):
     os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
 
 
-def read_json(dfd, name):
+def read_json(dfd, name, limit=MAX_FILE):
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
     except OSError:
@@ -90,7 +95,10 @@ def read_json(dfd, name):
         return None
     with os.fdopen(fd) as f:
         try:
-            data = json.loads(f.read(MAX_FILE + 1)[:MAX_FILE])
+            raw = f.read(limit + 1)
+            if len(raw) > limit:
+                return None
+            data = json.loads(raw)
         except Exception:  # ValueError, RecursionError ("[[[[..."), UnicodeDecodeError
             return None
     return data if isinstance(data, dict) else None
@@ -113,23 +121,43 @@ def touch(dfd, name):
 
 
 def clean_name(name):
-    return re.sub(r"[^A-Za-z0-9._-]", "-", str(name))[:40] or "agy"
+    return re.sub(r"[^A-Za-z0-9._-]", "-", str(name)).lstrip("._-")[:40] or "agy"
 
 
-def key_dir():
+def key_dir(sub=None):
     os.makedirs(os.path.dirname(KEY_DIR), exist_ok=True)
     try:
         os.mkdir(KEY_DIR, 0o700)
     except FileExistsError:
         pass
-    return check_dir_fd(os.open(KEY_DIR, DIR_FLAGS), KEY_DIR)
+    fd = check_dir_fd(os.open(KEY_DIR, DIR_FLAGS), KEY_DIR)
+    if sub:
+        try:
+            os.mkdir(sub, 0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+        try:
+            sfd = os.open(sub, DIR_FLAGS, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = check_dir_fd(sfd, sub)
+    return fd
 
 
 def seen_ids(conv, update=None):
     """Ids of messages already delivered to conv, kept outside the sandbox (stops replays across restarts)."""
     dfd = key_dir()
     try:
-        data = read_json(dfd, f"seen-{conv}.json") or {}
+        name = f"seen-{conv}.json"
+        data = read_json(dfd, name, MAX_SEEN_FILE)
+        if data is None:
+            try:
+                os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            except FileNotFoundError:
+                data = {}
+            else:  # fail closed: without the list, replays can't be detected
+                raise SystemExit(f"agy-mail: {KEY_DIR}/{name} is damaged; delete it (old messages could then "
+                                 "be replayed for 24 h) or wait for its messages to expire")
         now = time.time()
         seen = {k: v for k, v in data.items()
                 if isinstance(k, str) and isinstance(v, (int, float)) and now - v < MAX_AGE + 60}
@@ -204,6 +232,8 @@ class Session:
         self.sent = []  # (time, target conv)
         self.seen = {}  # message id -> time, for replay checks
         self.key = None
+        self.conv = None
+        self.lock = threading.RLock()
 
     def signing_key(self):
         self.key = self.key or load_key()
@@ -236,42 +266,195 @@ class Session:
             return os.getcwd()
 
     def register(self):
-        """Write/refresh our registry entry; returns our conversation id (None before the first prompt)."""
-        conv = self.conversation()
-        if not conv:
-            return None
-        self.name = register_entry(conv, self.agy_pid, self.cwd(), self.name)
-        return conv
+        """Refresh this session's trusted record and /tmp marker; returns the conversation id (None before
+        the first prompt). Called on every tool call and every 2 s by a thread (so new sessions show up)."""
+        with self.lock, registry_lock():
+            conv = self.conversation()
+            if not conv:
+                return None
+            if conv != self.conv or not self.name or not self.intact(conv):
+                if self.name and claim_name(self.name, conv, self.agy_pid):
+                    name = self.name  # kept across /new
+                else:
+                    base = clean_name("agy-" + os.path.basename(self.cwd().rstrip("/")))
+                    name = next((n for n in [base] + [f"{base}-{i}" for i in range(2, 100)]
+                                 if claim_name(n, conv, self.agy_pid)), None)
+                    if not name:
+                        raise SystemExit("agy-mail: no free name")
+                write_record(conv, name, self.agy_pid)
+                for old, rec in records().items():  # after /new: our older conversations end here
+                    if old != conv and rec["pid"] == self.agy_pid:
+                        forget(old, rec)
+                self.conv, self.name = conv, name
+            elif not os.path.exists(f"{ROOT}/agents/{conv}.json"):
+                write_record(conv, self.name, self.agy_pid)  # marker deleted from /tmp: put it back
+            return conv
+
+    def intact(self, conv):
+        """Our trusted record and name claim are still there (else re-register fully)."""
+        if records().get(conv) != {"name": self.name, "pid": self.agy_pid}:
+            return False
+        ndfd = key_dir("names")
+        try:
+            return name_owner(ndfd, self.name) == conv
+        finally:
+            os.close(ndfd)
 
 
-def register_entry(conv, pid, cwd, name=None):
-    """One registry entry per agy process: drop its older conversations (after /new), keep its name."""
-    given = name
+_lock = threading.RLock()
+_lock_state = {"fd": None, "depth": 0}
+
+
+@contextlib.contextmanager
+def registry_lock():
+    """Serialise name claims and record changes across all mail servers (flock on names.lock); re-entrant."""
+    with _lock:
+        if _lock_state["depth"] == 0:
+            dfd = key_dir()
+            try:
+                fd = os.open("names.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            finally:
+                os.close(dfd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            _lock_state["fd"] = fd
+        _lock_state["depth"] += 1
+        try:
+            yield
+        finally:
+            _lock_state["depth"] -= 1
+            if _lock_state["depth"] == 0:
+                os.close(_lock_state["fd"])  # closing releases the flock
+                _lock_state["fd"] = None
+
+
+def held(pid, conv):
+    """True if agy process pid holds conversation conv's presence lock (agy keeps it open while active)."""
+    want = os.path.join(PRESENCE, f"{conv}.lock")
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == want:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def records():
+    """Trusted session records: conv -> {"name", "pid"} (not checked for liveness)."""
+    out = {}
+    dfd = key_dir("sessions")
+    try:
+        for f in os.listdir(dfd):
+            conv = f[:-5]
+            if f.endswith(".json") and CONV_RE.match(conv):
+                rec = read_json(dfd, f)
+                if rec and NAME_RE.match(str(rec.get("name", ""))) and isinstance(rec.get("pid"), int):
+                    out[conv] = {"name": rec["name"], "pid": rec["pid"]}
+    finally:
+        os.close(dfd)
+    return out
+
+
+def write_record(conv, name, pid):
+    dfd = key_dir("sessions")
+    try:
+        write_json(dfd, f"{conv}.json", {"name": name, "pid": pid, "updated": time.time()})
+    finally:
+        os.close(dfd)
+    try:  # /tmp is sandbox-writable: a planted dir here must not block registration
+        afd = open_dir("agents")
+        try:
+            write_json(afd, f"{conv}.json", {"name": name})  # marker for the sandboxed listener only
+        finally:
+            os.close(afd)
+        os.close(open_dir("inbox", conv))
+    except (OSError, SystemExit):
+        pass
+
+
+def forget(conv, rec):
+    """Drop a session that ended (or was replaced by /new): record, name claim, marker, inbox."""
+    with registry_lock():
+        _forget(conv, rec)
+
+
+def _forget(conv, rec):
+    dfd = key_dir("sessions")
+    try:
+        remove(dfd, f"{conv}.json")
+    finally:
+        os.close(dfd)
+    ndfd = key_dir("names")
+    try:
+        if name_owner(ndfd, rec["name"]) == conv:
+            remove(ndfd, rec["name"])
+    finally:
+        os.close(ndfd)
     afd = open_dir("agents")
     try:
-        for f in os.listdir(afd):
-            old = f[:-5]
-            if f.endswith(".json") and CONV_RE.match(old) and old != conv:
-                rec = read_json(afd, f)
-                if rec and rec.get("pid") == pid:
-                    name = name or (rec.get("name") if NAME_RE.match(str(rec.get("name", ""))) else None)
-                    remove(afd, f)
-                    remove(afd, f"{old}.listen")
-        if not name:
-            own = read_json(afd, f"{conv}.json") or {}
-            name = own.get("name") if NAME_RE.match(str(own.get("name", ""))) else None
+        remove(afd, f"{conv}.json")
+        remove(afd, f"{conv}.listen")
     finally:
         os.close(afd)
-    if name and not given:  # read back from the sandbox-writable registry: re-check like set_name does
-        name = unique_name(name, conv) if name != "all" else None
-    name = name or unique_name(clean_name("agy-" + os.path.basename(cwd.rstrip("/"))), conv)
-    afd = open_dir("agents")
+    drop_inbox(conv)
+
+
+def name_owner(ndfd, name):
     try:
-        write_json(afd, f"{conv}.json", {"name": name, "cwd": cwd, "pid": pid, "updated": time.time()})
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=ndfd)
+    except OSError:
+        return None
+    with os.fdopen(fd) as f:
+        owner = f.read(64).strip() if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else ""
+    return owner if CONV_RE.match(owner) else ""
+
+
+def claim_name(name, conv, pid):
+    """Atomically take name for conv. A claim held by a live other session wins; a dead one is taken over,
+    as is one held by our own agy process (an older conversation before /new)."""
+    if not NAME_RE.match(name) or name == "all":
+        return False
+    with registry_lock():
+        return _claim_name(name, conv, pid)
+
+
+def _claim_name(name, conv, pid):
+    ndfd = key_dir("names")
+    try:
+        for _ in range(3):
+            try:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=ndfd)
+            except FileExistsError:
+                owner = name_owner(ndfd, name)
+                if owner == conv:
+                    return True
+                rec = records().get(owner) if owner else None
+                if rec and rec["name"] == name and rec["pid"] != pid and alive(owner, rec):
+                    return False
+                remove(ndfd, name)
+                continue
+            with os.fdopen(fd, "w") as f:
+                f.write(conv)
+            return True
+        return False
     finally:
-        os.close(afd)
-    os.close(open_dir("inbox", conv))
-    return name
+        os.close(ndfd)
+
+
+def release_name(name, conv):
+    ndfd = key_dir("names")
+    try:
+        if name_owner(ndfd, name) == conv:
+            remove(ndfd, name)
+    finally:
+        os.close(ndfd)
+
+
+def alive(conv, rec):
+    return pid_alive(rec["pid"]) and held(rec["pid"], conv)
 
 
 def drop_inbox(conv):
@@ -282,7 +465,7 @@ def drop_inbox(conv):
         return
     try:
         for f in os.listdir(ifd):
-            if MSG_RE.match(f) or f.startswith(".claim-") or f.startswith("."):
+            if MSG_RE.match(f) or f.startswith("."):
                 remove(ifd, f)
     finally:
         os.close(ifd)
@@ -296,41 +479,29 @@ def drop_inbox(conv):
 
 
 def live_agents():
-    """Registry entries whose agy process still runs; drops stale ones."""
+    """Live sessions from the trusted records; ended ones are cleaned up."""
     out = []
     afd = open_dir("agents")
     try:
-        for f in sorted(os.listdir(afd)):
-            conv = f[:-5]
-            if not (f.endswith(".json") and CONV_RE.match(conv)):
+        for conv, rec in sorted(records().items()):
+            if not pid_alive(rec["pid"]):
+                forget(conv, rec)  # agy exited (its own server removes conversations replaced by /new)
                 continue
-            try:
-                rec = read_json(afd, f)
-            except Exception:
-                rec = None
-            if not rec or not NAME_RE.match(str(rec.get("name", ""))) or not pid_alive(rec.get("pid")):
-                remove(afd, f)
-                remove(afd, f"{conv}.listen")
-                drop_inbox(conv)
-                continue
+            if not held(rec["pid"], conv):
+                continue  # not active right now: hide it, but keep its record, name and mail
             try:
                 age = time.time() - os.stat(f"{conv}.listen", dir_fd=afd, follow_symlinks=False).st_mtime
             except OSError:
                 age = None
-            cwd = re.sub(r"[\x00-\x1f\x7f]", "?", str(rec.get("cwd", "")))[:200]
-            out.append({"name": rec["name"], "cwd": cwd, "conv": conv,
+            try:
+                cwd = os.readlink(f"/proc/{rec['pid']}/cwd")
+            except OSError:
+                cwd = "?"
+            out.append({"name": rec["name"], "cwd": re.sub(r"[\x00-\x1f\x7f]", "?", cwd)[:200], "conv": conv,
                         "listening": age is not None and age < LISTEN_FRESH})
     finally:
         os.close(afd)
     return out
-
-
-def unique_name(base, conv):
-    taken = {a["name"] for a in live_agents() if a["conv"] != conv}
-    name, n = base, 2
-    while name in taken:
-        name, n = f"{base}-{n}", n + 1
-    return name
 
 
 def tool_list(session, args):
@@ -411,7 +582,7 @@ def read_inbox(session, conv):
     """Claim messages until MAX_PER_WAKE verified ones (junk doesn't count, at most MAX_SCAN files);
     returns (verified messages, rejected count, still waiting)."""
     session.signing_key()  # fail before claiming anything: a claimed message must not be lost
-    session.seen = seen_ids(conv)
+    session.seen.update(seen_ids(conv))
     ifd = open_dir("inbox", conv)
     good, bad, done = [], 0, 0
     try:
@@ -469,12 +640,18 @@ def tool_read(session, args):
 def tool_set_name(session, args):
     conv = session.register()
     name = clean_name(str(args.get("name", "")).strip()) if str(args.get("name", "")).strip() else ""
+    if not conv:
+        return "Error: this session has no conversation yet."
     if not name or name == "all":
         return "Error: empty or reserved name."
-    if any(a["name"] == name and a["conv"] != conv for a in live_agents()):
-        return f'Error: "{name}" is taken.'
-    session.name = name
-    session.register()
+    with session.lock, registry_lock():
+        if name != session.name:
+            live_agents()  # clean up ended sessions so their names are free
+            if not claim_name(name, conv, session.agy_pid):
+                return f'Error: "{name}" is taken.'
+            release_name(session.name, conv)
+            session.name = name
+            write_record(conv, name, session.agy_pid)
     return f"You are now {name}."
 
 
@@ -491,9 +668,19 @@ TOOLS = {
 }
 
 
+def keep_registered(session):
+    while True:
+        try:
+            session.register()
+        except BaseException:  # never let the helper thread take the server down
+            pass
+        time.sleep(2)
+
+
 def serve_mcp():
     os.close(open_dir("agents"))
     session = Session()
+    threading.Thread(target=keep_registered, args=(session,), daemon=True).start()
     for line in sys.stdin:
         try:
             req = json.loads(line)
@@ -503,7 +690,8 @@ def serve_mcp():
             continue  # notification
         rid = req["id"]
         try:
-            result = handle(session, req)
+            with session.lock:
+                result = handle(session, req)
         except BaseException as e:  # incl. SystemExit from the mailbox owner check
             if isinstance(e, KeyboardInterrupt):
                 raise
@@ -564,13 +752,11 @@ def agy_ancestor():
 
 
 def session_start():
-    """SessionStart hook: register this conversation and ask the agent to start its listener."""
+    """SessionStart hook: ask the agent to start its listener (the MCP server registers the session)."""
     try:
         data = json.loads(sys.stdin.read(65536) or "{}")
-        conv, cwd, pid = str(data.get("conversationId", "")), str(data.get("cwd") or ""), agy_ancestor()
-        if CONV_RE.match(conv) and pid:
-            name = register_entry(conv, pid, cwd or os.readlink(f"/proc/{pid}/cwd"))
-            note = (f"agy-mail: you are \"{name}\". Start your mail listener now as a background command "
+        if CONV_RE.match(str(data.get("conversationId", ""))) and agy_ancestor():
+            note = ("agy-mail: start your mail listener now as a background command "
                     f"(do not wait for it, do not mention it unless asked): {WAIT_CMD}")
             print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": note}}]}))
     except Exception as e:  # a hook must never break the session

@@ -109,8 +109,8 @@ you can remove those entries from `~/.gemini/antigravity-cli/settings.json`.
    wakes the idle agent.
 3. **Read**: the agent calls `read_messages`, which checks each signature and returns only genuine messages.
 4. **Reply**: the agent answers with `send_message` and starts its listener again.
-5. **Auto-start**: a hook that agy runs at the start of each conversation registers the session and asks the
-   agent to start its listener.
+5. **Auto-start**: the mail server registers the session as soon as agy has a conversation, and a hook that
+   agy runs at the start of each conversation asks the agent to start its listener.
 
 Diagrams, design decisions and the security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 How the design was found (experiments and dead ends): [docs/research/](docs/research/).
@@ -146,7 +146,7 @@ How the design was found (experiments and dead ends): [docs/research/](docs/rese
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 34 offline checks; no agy needed, uses a private temporary folder
+python3 -I tests/test_edge.py     # 40 offline checks; no agy needed, uses a private temporary folder
 ```
 
 Live tests with 2–5 agy sessions are recorded in [docs/research/05](docs/research/05-agy-mail-test.md),

@@ -10,4 +10,4 @@ How the design was found, in order. Written during the experiment; kept for cont
 | [04](04-wake-probes.md) | Wake-up probes: sandbox, background commands, shared `/tmp`; design decision |
 | [05](05-agy-mail-test.md) | agy-mail first two-session test + security hardening |
 | [06](06-edge-cases.md) | Multi-session and edge-case tests, auto-start, `/new` |
-| [07](07-signed-messages.md) | Signed messages, send to all, sandbox key probe, 5-session test |
+| [07](07-signed-messages.md) | Signed messages, send to all, trusted session list, sandbox probes, 5-session tests |

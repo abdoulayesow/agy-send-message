@@ -17,7 +17,7 @@ python3 --version   # 3.8 or newer
 git clone https://github.com/abdoulayesow/agy-send-message.git
 cd agy-send-message
 ./scripts/install.sh          # runs the self-test, then `agy plugin install ./plugin/agy-mail`
-agy plugin list               # shows: agy-mail (enabled, 0.4.0)
+agy plugin list               # shows: agy-mail (enabled, 0.5.0)
 ```
 
 ## 3. Stop the approval questions (optional)
