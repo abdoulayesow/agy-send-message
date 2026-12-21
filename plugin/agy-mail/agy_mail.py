@@ -22,12 +22,13 @@ No Antigravity tokens are read, stored or used.
 """
 import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 ROOT = f"/tmp/agy-mail-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-mail")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
 CONV_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 MSG_RE = re.compile(r"^\d{10}\.\d{6}-[0-9a-f]{8}\.json\Z")
+ID_LIKE = re.compile(r"^[0-9a-f-]{8,}\Z")  # names must not look like (a prefix of) a session id
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\Z")
 MAX_BYTES = 4000          # per message
 MAX_FILE = 16384          # largest JSON file we will read
@@ -415,7 +416,7 @@ def name_owner(ndfd, name):
 def claim_name(name, conv, pid):
     """Atomically take name for conv. A claim held by a live other session wins; a dead one is taken over,
     as is one held by our own agy process (an older conversation before /new)."""
-    if not NAME_RE.match(name) or name == "all":
+    if not NAME_RE.match(name) or name == "all" or ID_LIKE.match(name):
         return False
     with registry_lock():
         return _claim_name(name, conv, pid)
@@ -432,7 +433,7 @@ def _claim_name(name, conv, pid):
                 if owner == conv:
                     return True
                 rec = records().get(owner) if owner else None
-                if rec and rec["name"] == name and rec["pid"] != pid and alive(owner, rec):
+                if rec and rec["name"] == name and rec["pid"] != pid and pid_alive(rec["pid"]):
                     return False
                 remove(ndfd, name)
                 continue
@@ -531,7 +532,9 @@ def tool_send(session, args):
         if not targets:
             return "Error: no other agy sessions."
     else:
-        match = [a for a in agents if a["name"] == to] or [a for a in agents if to and a["conv"].startswith(to)]
+        by_name = [a for a in agents if a["name"] == to]
+        by_id = [a for a in agents if len(to) >= 8 and a["conv"].startswith(to)]
+        match = list({a["conv"]: a for a in by_name + by_id}.values())  # name and id must agree
         if len(match) != 1:
             names = ", ".join(f"{a['name']} (id {a['conv'][:8]})" for a in agents) or "none"
             return f'Error: no single agent "{to}". Live agents: {names}. Use the id if names repeat.'
@@ -642,8 +645,8 @@ def tool_set_name(session, args):
     name = clean_name(str(args.get("name", "")).strip()) if str(args.get("name", "")).strip() else ""
     if not conv:
         return "Error: this session has no conversation yet."
-    if not name or name == "all":
-        return "Error: empty or reserved name."
+    if not name or name == "all" or ID_LIKE.match(name):
+        return "Error: empty or reserved name (\"all\" and id-like names are not allowed)."
     with session.lock, registry_lock():
         if name != session.name:
             live_agents()  # clean up ended sessions so their names are free

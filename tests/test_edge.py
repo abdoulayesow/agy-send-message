@@ -194,6 +194,8 @@ try:
     sleeper.wait()
     check("an ended session's name is free again", m.tool_set_name(me, {"name": spoof.name}).startswith("You are"))
     m.tool_set_name(me, {"name": "agy-a"})
+    check("id-like names refused", "reserved" in m.tool_set_name(me, {"name": PEER[:8]}))
+    check("short id prefix not accepted as a target", m.tool_send(me, {"to": "1111", "message": "x"}).startswith("Error"))
     check("'all' is a reserved name", "reserved" in m.tool_set_name(me, {"name": "all"}))
 
     # Five sessions starting at once in one folder: five different names.

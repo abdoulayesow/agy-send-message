@@ -146,7 +146,7 @@ How the design was found (experiments and dead ends): [docs/research/](docs/rese
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 40 offline checks; no agy needed, uses a private temporary folder
+python3 -I tests/test_edge.py     # 42 offline checks; no agy needed, uses a private temporary folder
 ```
 
 Live tests with 2–5 agy sessions are recorded in [docs/research/05](docs/research/05-agy-mail-test.md),
