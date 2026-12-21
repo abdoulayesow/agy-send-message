@@ -18,7 +18,7 @@
 | `ls -a ~/.config \| wc -l` | 7 entries inside vs 50 outside: a reduced view |
 | `mkdir ~/.config/agymail-probe-x` | fails; nothing appears outside |
 
-## Live test: 5 sessions (s1-s3 in sandbox/a, s4-s5 in sandbox/b), `scripts/five-session-test.sh`
+## Live test: 5 sessions (s1-s3 in sandbox/a, s4-s5 in sandbox/b), `scripts/five-session-test.sh` (not published)
 | Test | Result |
 |---|---|
 | Names | agy-a, agy-a-2, agy-a-3, agy-b, agy-b-2 (auto) |

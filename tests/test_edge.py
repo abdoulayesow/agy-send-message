@@ -2,7 +2,7 @@
 
 Uses a private temporary message folder (never /tmp/agy-send-message-<uid>), writes no bytecode, cleans up after itself.
 """
-import contextlib, sys
+import contextlib, sys, threading
 sys.dont_write_bytecode = True
 import json, os, shutil, subprocess, tempfile, time  # noqa: E402
 
@@ -289,6 +289,7 @@ try:
         out = child("m.guard_hook()", stdin=json.dumps(d)).stdout.strip()
         return json.loads(out).get("decision") if out else ""
     W, F = m.WAIT_CMD, m.PLUGIN_FILE
+    renamed = guard(W + " > x", name="Bash")
     blocked = [W + " > ~/.bashrc", W + ">x", W + " extra", W + "; rm x", W + " & date", "x=1 " + W,
                W.replace(" wait", " mcp"), W.replace("agy_send_message", "agy_send_\"\"message") + " >x",
                W.replace("agy_send_message", "agy_send_'m'essage") + " >x", "ls; " + W + " > x",
@@ -298,15 +299,20 @@ try:
                "python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait"]
     allowed = [guard(W), guard(" " + W + " "), guard("ls -la"), guard("npm test"), guard("grep -rn agy_send_message ."),
                guard("git -C ~/src/agy-send-message status"), guard(f"cat {F}"),
-               guard("cd ~/agy-send-message && python3 -I tests/test_edge.py"), guard(W + " > x", name="view_file")]
+               guard("cd ~/agy-send-message && python3 -I tests/test_edge.py"), guard('python3 wait.py -i "$X"'),
+               guard("for f in *; do python3 lint.py -i $f --wait; done"),
+               guard('cd ~/agy-tools && python3 wait_for.py "$URL"')]
     check("guard hook: blocks the script except the exact listener command",
-          [guard(c) for c in blocked] == ["deny"] * len(blocked) and allowed == [""] * len(allowed),
+          [guard(c) for c in blocked] == ["deny"] * len(blocked) and allowed == [""] * len(allowed) and renamed == "deny",
           f"{[guard(c) for c in blocked]} {allowed}")
     bad = [child("m.guard_hook()", stdin=x).stdout.strip() for x in
            ("{bad json", '{"x": 1}', '{"toolCall": {"name": "run_command", "args": {"CommandLine": 5}}}')]
     worse = [child("m.guard_hook()", stdin=x).stdout.strip() for x in
              ('{"toolCall": "' + W + ' > x', '{"toolCall": {"name": "run_command", "args": {"CommandLine": "'
               + W + ' >x"}}' + " " * 70000 + "!", '{"toolCall": {"args": {"CommandLine": "\\u0061gy"}}}x')]
+    raw = subprocess.run([sys.executable, "-I", "-c", PRELUDE + "m.guard_hook()"], capture_output=True, input=
+                         json.dumps({"toolCall": {"args": {"CommandLine": W + " > f #@"}}}).encode().replace(b"@", b"\xff"))
+    worse.append(raw.stdout.decode().strip())
     check("guard hook: fails closed only for input that may concern the plugin", bad == ["", "", ""]
           and all(json.loads(o or "{}").get("decision") == "deny" for o in worse), f"{bad} {worse}")
 
@@ -324,12 +330,58 @@ try:
     os.utime(nag, (time.time() - m.NAG_EVERY - 5,) * 2)
     open(beat, "w").close()
     quiet.append(stop())  # listener running: silent even when a reminder is due
-    os.utime(beat, (time.time() - m.LISTEN_FRESH - 5,) * 2)
+    os.utime(beat, (time.time() - m.STOP_FRESH - 2,) * 2)
     again = json.loads(stop() or "{}")  # stale heartbeat, reminder due again
     os.remove(beat)
     check("stop hook: asks to start a missing listener, at most every 30 min", asked.get("decision") == "continue"
           and m.WAIT_CMD in asked.get("reason", "") and quiet == ["", "", "", ""]
           and again.get("decision") == "continue", f"{asked} {quiet} {again}")
+
+    # A busy agent ignored the listener's line: the hook reminds it although the 30-min limit is active.
+    mail = m.open_dir("inbox", ME)
+    for f in os.listdir(mail):
+        os.unlink(f, dir_fd=mail)
+    os.utime(nag, (time.time(),) * 2)
+    none = stop()
+    m.write_json(mail, "1700009000.000000-0000000a.json", {"x": 1})
+    first, start, same = json.loads(stop() or "{}"), json.loads(stop() or "{}"), stop()
+    m.write_json(mail, "1700009001.000000-0000000b.json", {"x": 1})
+    more, cont = json.loads(stop() or "{}"), stop(continuationActive=True)
+    big = json.loads(stop(lastUserInput="x" * 70000) or "{}")
+    for f in os.listdir(mail):
+        os.unlink(f, dir_fd=mail)
+    check("stop hook: waiting messages get one reminder per new mail despite the 30-min limit, then one for the listener, then none",
+          none == "" and "read_messages" in first.get("reason", "") and same == ""
+          and "Start it now" in start.get("reason", "")
+          and "2 message(s)" in more.get("reason", "") and cont == "" and "Start it now" in big.get("reason", ""), f"{none} {first} {start} {same} {more} {cont} {big}")
+    os.remove(nag)
+    big = json.loads(stop(lastUserInput="x" * 70000) or "{}")
+    check("stop hook: works after a very long user message", big.get("decision") == "continue", str(big))
+
+    def quiet_nag():
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(nag)
+    def beat_at(offset):
+        open(beat, "w").close()
+        os.utime(beat, (time.time() + offset,) * 2)
+    quiet_nag(); beat_at(-7)
+    gone = json.loads(stop() or "{}")
+    quiet_nag(); beat_at(3600)
+    future = json.loads(stop() or "{}")
+    os.remove(beat); quiet_nag()
+    t = threading.Timer(1, beat_at, (1,)); t.start()  # the listener starts while the hook waits
+    late = stop(); t.join()
+    check("stop hook: 7 s old or future heartbeat = gone; listener starting during the hook = quiet",
+          gone.get("decision") == future.get("decision") == "continue" and late == "", f"{gone} {future} {late}")
+    m.write_json(mail, "1700009002.000000-0000000c.json", {"x": 1})
+    running = stop()  # mail with a live listener: it will end and wake the agent itself
+    os.remove(beat); open(nag, "w").close()
+    told = json.loads(stop() or "{}")
+    for f in os.listdir(mail):
+        os.unlink(f, dir_fd=mail)
+    forgot = json.loads(stop() or "{}")  # read the mail, forgot the listener
+    check("stop hook: after a mail reminder it may ask once more for the listener", running == ""
+          and "read_messages" in told.get("reason", "") and "Start it now" in forgot.get("reason", ""), f"{running} {told} {forgot}")
 
     no_entry = child("m.agy_ancestor = lambda: 1; m.SETTINGS = '/nonexistent'; m.stop_hook()",
                      stdin=json.dumps({"conversationId": ME, "terminationReason": "NO_TOOL_CALL"})).stdout.strip()

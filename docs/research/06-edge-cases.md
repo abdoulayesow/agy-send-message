@@ -1,7 +1,7 @@
 # 06 — Multi-session and edge-case tests, agy-mail 0.1.2 → 0.3.0 (2026-12-20/21)
 
 > Historical log: counts and limits below are as of each version. Current behaviour: see the README and
-> `tests/test_edge.py` (23 checks); v0.2.0 made sessions listed from their first prompt.
+> `tests/test_edge.py`; v0.2.0 made sessions listed from their first prompt.
 
 Live: 4 agy sessions (A in sandbox/a, B and C in sandbox/b, D in sandbox/a). Offline: `python3 -I tests/test_edge.py` (11/11).
 

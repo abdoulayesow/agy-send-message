@@ -1,13 +1,28 @@
 # Changelog
 
+## 0.7.1 (2026-12-21)
+From a longer test on a second computer with Claude Sonnet 5.5 and Gemini sessions:
+- **Fixed: a busy Claude session could leave a message unread.** agy may attach the listener's line to another
+  command's result, and the agent took it for injected text. The line is now a plain status line, the rule and
+  the session-start note say to expect it, and the `Stop` hook reminds the agent of waiting messages at the end
+  of its turn, once per new mail, regardless of the 30-min limit; then once more if it forgets its listener.
+- The `Stop` hook notices a stopped listener after 4 s instead of 15 s, and works after very long user messages.
+- Guard hook: no longer blocks unrelated Python commands that use "wait", "-i" and a wildcard; blocks input it
+  can't decode.
+- A heartbeat with a future date no longer counts as a running listener.
+- Answering **no** at install (or `--no-allow-tools`) now removes allow entries from an earlier yes.
+- Docs corrected throughout, above all: where agy's sandbox is unavailable, signatures don't protect against a
+  faked sender, and hooks can only remind an agent to run its listener.
+- `send_message` names its two arguments in its description and in the empty-message error.
+
 ## 0.7.0 (2026-12-21)
 From a test on a second computer where agy's terminal sandbox is unavailable (Ubuntu AppArmor default):
-- **No approval questions**: the install question now also allows the listener command
+- **No approval questions, if you answer yes at install**: the install question now also allows the listener command
   (`command(<python> -I <plugin>/agy_send_message.py wait)`). agy treats that entry as a prefix, so a new
-  `PreToolUse` guard hook blocks any other command that runs the script (tested: `… wait > file` is blocked; agy
+  `PreToolUse` guard hook blocks other commands that recognisably run the script (tested: `… wait > file` is blocked; agy
   itself still asks about the other parts of a combined command). The listener command now uses the full Python
   path. `uninstall.sh` removes the entry, also older listener entries. Install prints the entry.
-- **Listener always starts**: a `Stop` hook asks the agent to start its listener at the end of a turn if it isn't
+- **Listener reminder**: a `Stop` hook asks the agent to start its listener at the end of a turn if it isn't
   running (at most once every 30 min per session; only if you allowed the listener, so it never triggers an
   unexpected approval question).
 - `list_agents` and `send_message` say when your own listener isn't running, with the command to start it.

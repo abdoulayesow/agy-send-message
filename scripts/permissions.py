@@ -1,8 +1,8 @@
 """Add or remove agy's "always allow" entries for agy-send-message.
 
   python3 -I permissions.py add      add 5 entries to ~/.gemini/antigravity-cli/settings.json: the 4 message tools and
-                                     the exact listener command (only that command line; agy checks each part of a
-                                     combined command separately)
+                                     the listener command (agy matches it as a prefix; the plugin's guard hook blocks
+                                     variations of it)
   python3 -I permissions.py remove   remove them (and entries left by older versions and the old agy-mail plugin)
 
 Only `permissions.allow` is touched; the original file is kept once as settings.json.before-agy-send-message.

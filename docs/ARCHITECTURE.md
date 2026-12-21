@@ -27,7 +27,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
              │    list_agents · send_message · read_messages · set_name       │
              │    + helper thread: registers this session every 2 s           │
              │                         │ writes                               │
-             │  agent ── background ── listener `wait` (sandboxed)            │
+             │  agent ── background ── listener `wait` (sandboxed*)           │
              │            command          │ polls 1/s, says "new", exits     │
              └─────────────────────────────┼──────────────────────────────────┘
                                            ▼
@@ -36,21 +36,24 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
                        agents/<conversation>.listen  listener heartbeat
                        inbox/<conversation>/<time>-<rand>.json   signed messages
 
-                     ~/.config/agy-send-message/   (0700; hidden from agy's sandbox)
+                     ~/.config/agy-send-message/   (0700; hidden from agy's sandbox*)
                        key                          32-byte HMAC key, 0600
                        seen-<conversation>.json     ids already delivered (replay check)
                        sessions/<conversation>.json name + agy pid (the trusted session list)
+                       sessions/<conversation>.nag, .mail   last reminders of the Stop hook
                        names/<name>                 name claim (one owner per name)
 ```
 
+\* Where agy's sandbox works and is used (auto mode). Otherwise see [Security model](#security-model).
+
 | Piece | Lifetime | Job |
 |---|---|---|
-| `hooks.json` → `session-start` | once per conversation | Inject a one-line system note: start the listener |
-| `hooks.json` → `guard` | before each agent command | Block any command that runs the plugin's script with Python, except the exact listener command (the "always allow" entry is a prefix match) |
-| `hooks.json` → `stop` | end of each turn | If this session's listener isn't running, ask the agent to start it (at most every 30 min) |
+| `hooks.json` → `session-start` | once per conversation | Inject a short system note: start the listener, and what its result will look like |
+| `hooks.json` → `guard` | before each agent command | Block commands that recognisably run the plugin's script with Python, except the exact listener command. A safeguard for the "always allow" entry (a prefix match), not a sandbox |
+| `hooks.json` → `stop` | end of each turn | If this session's listener isn't running and the user allowed the listener command: remind the agent of waiting messages (once per new mail), else ask it to start the listener (at most every 30 min; once more after a mail reminder) |
 | `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
 | `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
-| `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "N new message(s): call read_messages, then restart me" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
+| `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "ended because N new message(s) … are waiting" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
 
 ## Flows
 
@@ -60,13 +63,14 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 2. A's MCP server resolves `agy-b` in the trusted session list, checks limits, signs the message
    (HMAC over id, sender name and conversation, receiver conversation, time, text) and writes
    `inbox/<B conv>/<id>.json` atomically (temp file + rename).
-3. B's listener sees the file within 1 s, prints "1 new message, call read_messages" and exits.
+3. B's listener sees the file within 1 s, prints "agy-send-message listener: ended because 1 new message(s) … are waiting" and
+   exits.
 4. agy wakes B's agent; it calls `read_messages`. B's MCP server claims each file (rename, so two readers never
    both get it), checks signature, receiver, file name, age (< 24 h) and that the id is new, and returns the
    verified messages. B answers with `send_message` and starts the listener again.
 5. The answer reaches A the same way.
 
-**Discovery and liveness**: only MCP servers write the session list, in `~/.config/agy-send-message/sessions/`. A
+**Discovery and liveness**: only MCP servers write session records, in `~/.config/agy-send-message/sessions/`. A
 session counts as live only while its pid is an `agy` process **and** that process holds the conversation's
 presence lock; its folder is read from `/proc/<pid>/cwd`. Ended sessions are removed when anyone lists (record,
 name claim, inbox). Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
@@ -81,7 +85,8 @@ short id per session, which `send_message` accepts.
 | Exit-to-wake listener | Uses agy's own background-task wake-up; works inside the sandbox; zero tokens while idle | `agentapi send-message` into the conversation: needs the session's credentials, which MCP servers don't get and sandboxed commands can't use without a sandbox bypass |
 | Files in `/tmp` | Only shared place reachable from both the MCP server and the sandboxed listener | Unix sockets / local server: not reachable from the sandbox |
 | Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
-| Session-start hook | Session reachable without the user asking for it | Rule alone: only starts when the agent first decides to |
+| Start and Stop hooks | Agent is asked to start its listener, and reminded if it or a message was forgotten (reminders only, no guarantee) | Rule alone: only starts when the agent first decides to |
+| "Always allow" entry + guard hook | agy 1.6.1 hooks can block a command but can't skip its approval question; entries match as prefixes | Hook answering `allow`: ignored |
 | Python stdlib, one file | Easy to audit, nothing to install | Node/Go: extra runtime or build |
 | Not built on agent-bridge / comms | They wake agy via `agentapi` (fails from MCP on agy 1.6.1) or edit other tools' settings | See [research/01](research/01-prior-art-and-extension-points.md) |
 
@@ -114,8 +119,11 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
 - A malformed MCP request gets a JSON-RPC error or no reply; it can't stop the message server.
 - No Antigravity token, address or account data is read, stored or used.
 
-**Outside the model**: programs of your user that run **outside** agy's sandbox can read the key, like any
-of your files; message bodies in `/tmp` are readable by your own sandboxed commands (no secrecy between your
+**Where agy's sandbox is unavailable or not used** (Ubuntu's AppArmor default, or agy outside auto mode), agent commands
+run as your user. Any such command that you or an "always allow" entry let through can read the key, fake a sender
+and change the session list: signatures then don't protect you. agy's approval questions are the protection there.
+
+**Outside the model**: programs of your user that run outside agy can read the key, like any of your files; message bodies in `/tmp` are readable by your own sandboxed commands (no secrecy between your
 own sessions). A sandboxed command can still delete or flood inbox files (denial of service, not forgery).
 
 ## Costs
@@ -124,8 +132,9 @@ own sessions). A sandboxed command can still delete or flood inbox files (denial
 |---|---|
 | Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU (one directory check per second); message server ≈ 13 MB. Flat over 9,000 calls / 60 s (no leak) |
 | Per session | ≈ 400–500 tokens: rule ≈ 200 + tool descriptions ≈ 300 (estimate from 0.6.1 text sizes; 0.3.x measured ≈ 300) |
-| Per conversation | ≈ 60-token start-up note + one tool call to start the listener |
+| Per conversation | ≈ 140-token start-up note (estimate) + one tool call to start the listener |
 | Per delivery | ≈ 70 tokens + the message(s) + one `read_messages` tool call, plus the agent's turn to read and answer |
+| Per reminder | ≈ 80 tokens (estimate) + one extra agent step; the hook itself waits 2 s |
 
 ## Roadmap
 

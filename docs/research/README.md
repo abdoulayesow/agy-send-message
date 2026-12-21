@@ -1,6 +1,7 @@
 # Research notes
 
-How the design was found, in order. Written during the experiment; kept for context. The plugin was called
+How the design was found, in order. A dated log, kept for context: behaviour, limits and commands may not
+match the current version. The plugin was called
 `agy-mail` until version 0.5.1, so these notes use that name.
 
 | Note | Topic |
@@ -12,3 +13,4 @@ How the design was found, in order. Written during the experiment; kept for cont
 | [05](05-agy-mail-test.md) | agy-mail first two-session test + security hardening |
 | [06](06-edge-cases.md) | Multi-session and edge-case tests, auto-start, `/new` |
 | [07](07-signed-messages.md) | Signed messages, send to all, trusted session list, sandbox probes, 5-session tests |
+| [09](09-no-approvals.md) | No approval questions: allow entry, guard and Stop hooks |

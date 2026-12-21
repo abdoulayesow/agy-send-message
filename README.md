@@ -16,9 +16,10 @@ terminal 1: agy session "agy-api"              terminal 2: agy session "agy-web"
   idle … wakes up with the answer         ◄───
 ```
 
-One small agy **plugin**: one Python file (standard library only), a start-up hook and a short rule. No daemon,
+One small agy **plugin**: one Python file (standard library only), three small hooks
+(start, guard, stop) and a short rule. No daemon,
 no network, no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
-sandboxed command can't fake a sender. (Called `agy-mail` before 0.6.0.)
+sandboxed command can't fake a sender (see [Limits](#limits) for computers without agy's sandbox). (Called `agy-mail` before 0.6.0.)
 
 ## Install
 
@@ -27,11 +28,12 @@ git clone https://github.com/abdoulayesow/agy-send-message.git && ./agy-send-mes
 ```
 
 The script runs a self-test, installs the plugin and asks one question: may agy sessions send and receive
-messages without an approval prompt each time (the 4 message tools and the exact listener command)? Then **restart your agy sessions**; each joins on its first prompt.
+messages without an approval prompt each time (the 4 message tools and the listener command)?
+Then **restart your agy sessions**; each joins on its first prompt.
 
 - New computer, step by step: [docs/DEPLOY.md](docs/DEPLOY.md)
 - Letting an AI agent install it for you: point it to [AGENTS.md](AGENTS.md)
-- Remove: `./agy-send-message/scripts/uninstall.sh`
+- Remove: close your agy sessions, then `./agy-send-message/scripts/uninstall.sh`
 
 | Requirement | |
 |---|---|
@@ -61,7 +63,7 @@ sandbox; it only touches its own message folder ([details](docs/DEPLOY.md#3-appr
 ## How it works
 
 1. **Send**: `send_message` signs the message and saves it in the receiver's inbox under `/tmp/agy-send-message-<uid>/`.
-2. **Wake**: each session keeps a listener running as an agy background command. When mail arrives it says so and
+2. **Wake**: each session's agent is asked to keep a listener running as an agy background command. When mail arrives it says so and
    exits, and agy wakes the idle agent.
 3. **Read**: the agent calls `read_messages`, which checks each signature and returns only genuine messages.
 4. **Reply**: the agent answers with `send_message` and restarts its listener.
@@ -69,22 +71,26 @@ sandbox; it only touches its own message folder ([details](docs/DEPLOY.md#3-appr
 Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact contract for builders:
 [docs/PROTOCOL.md](docs/PROTOCOL.md). How it was found: [docs/research/](docs/research/).
 
-## Cost (measured)
+## Cost (approximate)
 
 | | |
 |---|---|
 | Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU; message server ≈ 13 MB |
 | Per session | ≈ 400–500 tokens of instructions (rule + tool descriptions; estimate) |
-| Per conversation | ≈ 60 tokens (start-up note) + one tool call to start the listener |
+| Per conversation | ≈ 140 tokens (start-up note, estimate) + one tool call to start the listener |
 | Per message received | ≈ 70 tokens + the message + one `read_messages` call, plus the agent's answer |
+| Reminder | ≈ 80 tokens (estimate) + one extra agent step, only when a listener or a message was forgotten |
 
 ## Limits
 
 - A session is reachable only after its first prompt (agy creates the conversation then).
 - Messages: up to 4,000 bytes; send file paths, not files. Per session: 10 messages to one session and 20 in
   total per 10 minutes (`all` counts once per receiver); up to 20 messages per read.
-- Senders are verified with a key agy's sandbox can't see; programs you run **outside** agy could still read it
-  ([security model](docs/ARCHITECTURE.md#security-model)).
+- Senders are verified with a key agy's sandbox can't see. Where agy's sandbox is unavailable or not used (some Ubuntu
+  setups), any agent command that runs can read that key and fake a sender: signatures don't protect you there.
+  Programs you run outside agy can always read it ([security model](docs/ARCHITECTURE.md#security-model)).
+- The listener is started by the agent. The hooks remind it, but can't force it: if a session doesn't react,
+  tell it "start your message listener".
 - agy ↔ Claude Code messaging is not included yet.
 - Relies on agy 1.6.1 behaviour ([list](docs/PROTOCOL.md#relies-on-agy-161-behaviour)); a future agy release
   could change it.
@@ -92,10 +98,10 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 51 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # 55 offline checks; no agy needed, private temporary folder
 ```
 
-Live tests with 2–5 agy sessions: [docs/research/07](docs/research/07-signed-messages.md).
+Live test results up to 0.6.0, with 2–5 agy sessions: [docs/research/07](docs/research/07-signed-messages.md).
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Not affiliated

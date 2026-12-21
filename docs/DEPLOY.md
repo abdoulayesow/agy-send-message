@@ -37,28 +37,34 @@ or `remove`. The entries:
 ```
 
 The last one is the listener (your Python and home folder are filled in). agy treats it as a prefix, so the
-plugin also ships a guard hook that blocks any command that runs its script with Python, other than the exact listener command
-(tested: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
-and keeps asking about the other part.
+plugin also ships a guard hook that blocks commands that recognisably run its script with Python, other than the
+exact listener command (tested: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
+and keeps asking about the other part. If the guard hook times out (10 s) or can't start, agy lets the command
+through.
+
 After a Python upgrade, run `./scripts/install.sh` again so the entry follows the new Python path.
 
-If you said no, agy asks before each tool the first time in each conversation, and before each start of the
+Answering no also removes these entries if an earlier install added them. agy then asks before each tool the first time in each conversation, and before each start of the
 listener when it can't use its sandbox (see below).
 
 **Where agy's terminal sandbox is unavailable** (agy logs *"Terminal sandbox unavailable: AppArmor restricts
 unprivileged user namespaces"*, the default on some Ubuntu versions), or outside agy's default auto mode, the
 listener runs outside the sandbox. It only touches its own message folder in `/tmp`. Don't turn the AppArmor
-protection off for this. In auto mode on a computer where the sandbox works, the allowed listener still runs inside
+protection off for this.
+
+On such a computer, agent commands run as your user: any command you approve could read the plugin's signing key and
+fake a sender. Rely on agy's approval questions there, not on the signatures. In auto mode on a computer where the sandbox works, the allowed listener still runs inside
 it (tested).
 
 Don't use your home folder as an agy workspace: a session could then change the plugin's files, which run with
-your approval already given.
+your approval already given. For the same reason, don't approve an agent's edits in
+`~/.gemini/config/plugins/agy-send-message/`.
 
 ## 4. Check that it works
 
 Start `agy` in two terminals (two different folders), type `hi` in each, then in the first one:
 *"List the other agy sessions"* and *"Send the other session a message asking it to reply PING."*
-The second session wakes up by itself and answers.
+The second session wakes up by itself and answers. If it doesn't, tell it "start your message listener".
 
 ## 5. Daily use
 
@@ -72,9 +78,12 @@ The second session wakes up by itself and answers.
 **Update**: close your agy sessions, then `git pull && ./scripts/install.sh`, then start them again.
 
 **Upgrading from agy-mail (before 0.6.0)**: close your agy sessions and run `./scripts/install.sh`: it removes
-the old plugin, its folders and (when you answer yes) its old `mcp(agy-mail_mail/...)` entries. If you had
-"always allow" for the old listener command (`.../agy-mail/agy_mail.py wait`), remove that entry by hand.
-**Remove**: `./scripts/uninstall.sh` (also removes the step 3 entries).
+the old plugin, its folders and (whether you answer yes or no) its old entries. If you had
+chosen "always allow" in agy itself for a broader command, such as anything starting with `python3`, remove that by hand.
+
+**Remove**: close your agy sessions, then `./scripts/uninstall.sh` (also removes the step 3 entries; the backup
+`settings.json.before-agy-send-message` stays). Don't use only `agy plugin uninstall`: the listener entry would stay
+without its guard.
 
 ## Prompt for the agent that manages the computer
 
