@@ -1,16 +1,22 @@
-"""Add or remove agy's "always allow" entries for the agy-send-message tools.
+"""Add or remove agy's "always allow" entries for agy-send-message.
 
-  python3 -I permissions.py add      add the 4 entries to ~/.gemini/antigravity-cli/settings.json
-  python3 -I permissions.py remove   remove them (and entries left by the old agy-mail plugin)
+  python3 -I permissions.py add      add 5 entries to ~/.gemini/antigravity-cli/settings.json: the 4 message tools and
+                                     the exact listener command (only that command line; agy checks each part of a
+                                     combined command separately)
+  python3 -I permissions.py remove   remove them (and entries left by older versions and the old agy-mail plugin)
 
 Only `permissions.allow` is touched; the original file is kept once as settings.json.before-agy-send-message.
 """
-import json, os, sys
+import json, os, re, sys
 
 SETTINGS = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
 TOOLS = ("list_agents", "send_message", "read_messages", "set_name")
 ENTRIES = [f"mcp(agy-send-message_messages/{t})" for t in TOOLS]
 OLD = [f"mcp(agy-mail_mail/{t})" for t in ("list_agents", "send_message", "set_name", "read_messages")]
+PLUGIN_FILE = os.path.realpath(os.path.expanduser("~/.gemini/config/plugins/agy-send-message/agy_send_message.py"))
+# Must equal WAIT_CMD in agy_send_message.py: same interpreter (python3 on PATH, links resolved) and file.
+LISTENER = f"command({os.path.realpath(sys.executable)} -I {PLUGIN_FILE} wait)"
+ANY_LISTENER = re.compile(r"^command\(\S+ -I \S*/agy-(send-message|mail)/agy_(send_message|mail)\.py wait\)\Z")
 
 
 def main(action):
@@ -26,9 +32,14 @@ def main(action):
         raise SystemExit(f"{SETTINGS}: unexpected 'permissions' format; not changed")
     allow = perms["allow"]
     before = list(allow)
-    allow[:] = [e for e in allow if e not in OLD and (action == "add" or e not in ENTRIES)]
+    keep = ENTRIES + [LISTENER] if action == "add" else []
+    allow[:] = [e for e in allow if e in keep or not (e in OLD or e in ENTRIES or
+                                                      (isinstance(e, str) and ANY_LISTENER.match(e)))]
     if action == "add":
-        allow.extend(e for e in ENTRIES if e not in allow)
+        allow.extend(e for e in keep if e not in allow)
+    if action == "add":
+        print(f"agy permissions: listener entry {LISTENER}\n  (it matches only if agy finds this same python3 on its "
+              "PATH; if agy still asks before starting the listener, see docs/DEPLOY.md step 3)")
     if allow == before:
         print("agy permissions: nothing to change")
         return
@@ -44,7 +55,7 @@ def main(action):
     if os.path.exists(SETTINGS):
         os.chmod(tmp, os.stat(SETTINGS).st_mode & 0o777)
     os.replace(tmp, SETTINGS)
-    print(f"agy permissions: {'added' if action == 'add' else 'removed'} the message tools "
+    print(f"agy permissions: {'added' if action == 'add' else 'removed'} the message tools and listener "
           f"({SETTINGS}; original kept as settings.json.before-agy-send-message)")
 
 

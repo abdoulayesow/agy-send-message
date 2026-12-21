@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 (2026-12-21)
+From a test on a second computer where agy's terminal sandbox is unavailable (Ubuntu AppArmor default):
+- **No approval questions**: the install question now also allows the listener command
+  (`command(<python> -I <plugin>/agy_send_message.py wait)`). agy treats that entry as a prefix, so a new
+  `PreToolUse` guard hook blocks any other command that runs the script (tested: `… wait > file` is blocked; agy
+  itself still asks about the other parts of a combined command). The listener command now uses the full Python
+  path. `uninstall.sh` removes the entry, also older listener entries. Install prints the entry.
+- **Listener always starts**: a `Stop` hook asks the agent to start its listener at the end of a turn if it isn't
+  running (at most once every 30 min per session; only if you allowed the listener, so it never triggers an
+  unexpected approval question).
+- `list_agents` and `send_message` say when your own listener isn't running, with the command to start it.
+- The agent no longer hides the listener when you are asked to approve it.
+- Tried and dropped: a `PreToolUse` hook answering "allow" doesn't skip agy 1.6.1's approval question.
+
 ## 0.6.1 (2026-12-21)
 - Agent rule: reply on the same topic; don't answer messages that need no answer (stops agent ping-pong).
 - Tool descriptions state what each tool returns; `send_message` reminds to send file paths, not contents.

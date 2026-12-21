@@ -22,8 +22,8 @@ agy plugin list               # shows: agy-send-message (enabled, <version>)
 
 ## 3. Approval questions
 
-The install asks: *"Let agy sessions use the message tools without asking each time? [y/N]"*.
-**Yes** adds four entries to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (backup:
+The install asks: *"Let agy sessions send and receive messages without asking you each time? … Allow? [y/N]"*.
+**Yes** adds five entries to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (backup:
 the original file is kept once as `settings.json.before-agy-send-message`); `scripts/uninstall.sh` removes them. Without a terminal (an agent running the script)
 it asks nothing: pass `--allow-tools` or `--no-allow-tools`. Same thing later: `python3 -I scripts/permissions.py add`
 or `remove`. The entries:
@@ -32,15 +32,27 @@ or `remove`. The entries:
 "mcp(agy-send-message_messages/list_agents)",
 "mcp(agy-send-message_messages/send_message)",
 "mcp(agy-send-message_messages/read_messages)",
-"mcp(agy-send-message_messages/set_name)"
+"mcp(agy-send-message_messages/set_name)",
+"command(/usr/bin/python3.12 -I /home/<you>/.gemini/config/plugins/agy-send-message/agy_send_message.py wait)"
 ```
 
-If you said no, agy asks before each tool the first time in each conversation; "always allow" works too.
+The last one is the listener (your Python and home folder are filled in). agy treats it as a prefix, so the
+plugin also ships a guard hook that blocks any command that runs its script with Python, other than the exact listener command
+(tested: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
+and keeps asking about the other part.
+After a Python upgrade, run `./scripts/install.sh` again so the entry follows the new Python path.
 
-**Not in agy's default auto mode** (for example `agy --mode accept-edits`): agy also asks before every start of
-the listener (`python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait`), and in that mode
-the listener runs outside agy's sandbox. Choosing "always allow … for commands that start with" that command
-stops the questions; it's your call. In auto mode the listener runs inside the sandbox without asking.
+If you said no, agy asks before each tool the first time in each conversation, and before each start of the
+listener when it can't use its sandbox (see below).
+
+**Where agy's terminal sandbox is unavailable** (agy logs *"Terminal sandbox unavailable: AppArmor restricts
+unprivileged user namespaces"*, the default on some Ubuntu versions), or outside agy's default auto mode, the
+listener runs outside the sandbox. It only touches its own message folder in `/tmp`. Don't turn the AppArmor
+protection off for this. In auto mode on a computer where the sandbox works, the allowed listener still runs inside
+it (tested).
+
+Don't use your home folder as an agy workspace: a session could then change the plugin's files, which run with
+your approval already given.
 
 ## 4. Check that it works
 

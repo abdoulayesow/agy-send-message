@@ -2,7 +2,7 @@
 
 Uses a private temporary message folder (never /tmp/agy-send-message-<uid>), writes no bytecode, cleans up after itself.
 """
-import sys
+import contextlib, sys
 sys.dont_write_bytecode = True
 import json, os, shutil, subprocess, tempfile, time  # noqa: E402
 
@@ -282,6 +282,64 @@ try:
     # SessionStart hook outside agy: silent, no failure, message folder untouched.
     p = child("m.session_start()", stdin=json.dumps({"conversationId": ME, "cwd": "/x"}))
     check("hook is silent and safe outside agy", p.returncode == 0 and p.stdout == "", p.stdout + p.stderr)
+
+    # PreToolUse guard: the allow entry is a prefix match in agy, so anything else using the script is blocked.
+    def guard(cmd, name="run_command"):
+        d = {"conversationId": ME, "toolCall": {"name": name, "args": {"CommandLine": cmd}}}
+        out = child("m.guard_hook()", stdin=json.dumps(d)).stdout.strip()
+        return json.loads(out).get("decision") if out else ""
+    W, F = m.WAIT_CMD, m.PLUGIN_FILE
+    blocked = [W + " > ~/.bashrc", W + ">x", W + " extra", W + "; rm x", W + " & date", "x=1 " + W,
+               W.replace(" wait", " mcp"), W.replace("agy_send_message", "agy_send_\"\"message") + " >x",
+               W.replace("agy_send_message", "agy_send_'m'essage") + " >x", "ls; " + W + " > x",
+               W + " > f #" + "x" * 70000, W.replace("message", "mess$'\\x61'ge") + " > f",
+               W.replace("message", "mess$'\\141'ge") + " > f", W.replace("message", "mess$@age") + " > f",
+               W.replace("message.py", "messag?.py") + " > f", W.replace("python", "pyth$'\\x6f'n") + " > f",
+               "python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait"]
+    allowed = [guard(W), guard(" " + W + " "), guard("ls -la"), guard("npm test"), guard("grep -rn agy_send_message ."),
+               guard("git -C ~/src/agy-send-message status"), guard(f"cat {F}"),
+               guard("cd ~/agy-send-message && python3 -I tests/test_edge.py"), guard(W + " > x", name="view_file")]
+    check("guard hook: blocks the script except the exact listener command",
+          [guard(c) for c in blocked] == ["deny"] * len(blocked) and allowed == [""] * len(allowed),
+          f"{[guard(c) for c in blocked]} {allowed}")
+    bad = [child("m.guard_hook()", stdin=x).stdout.strip() for x in
+           ("{bad json", '{"x": 1}', '{"toolCall": {"name": "run_command", "args": {"CommandLine": 5}}}')]
+    worse = [child("m.guard_hook()", stdin=x).stdout.strip() for x in
+             ('{"toolCall": "' + W + ' > x', '{"toolCall": {"name": "run_command", "args": {"CommandLine": "'
+              + W + ' >x"}}' + " " * 70000 + "!", '{"toolCall": {"args": {"CommandLine": "\\u0061gy"}}}x')]
+    check("guard hook: fails closed only for input that may concern the plugin", bad == ["", "", ""]
+          and all(json.loads(o or "{}").get("decision") == "deny" for o in worse), f"{bad} {worse}")
+
+    # Stop hook: asks once to start a missing listener; silent when it runs or after a continuation.
+    def stop(**extra):
+        d = dict({"conversationId": ME, "terminationReason": "NO_TOOL_CALL", "continuationActive": False}, **extra)
+        return child("m.agy_ancestor = lambda: 1; m.listener_allowed = lambda: True; m.stop_hook()",
+                     stdin=json.dumps(d)).stdout.strip()
+    beat = os.path.join(m.ROOT, "agents", ME + ".listen")
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(beat)
+    asked = json.loads(stop() or "{}")
+    quiet = [stop(), stop(continuationActive=True), stop(terminationReason="USER_CANCELED")]  # 1st: rate limit
+    nag = os.path.join(m.KEY_DIR, "sessions", ME + ".nag")
+    os.utime(nag, (time.time() - m.NAG_EVERY - 5,) * 2)
+    open(beat, "w").close()
+    quiet.append(stop())  # listener running: silent even when a reminder is due
+    os.utime(beat, (time.time() - m.LISTEN_FRESH - 5,) * 2)
+    again = json.loads(stop() or "{}")  # stale heartbeat, reminder due again
+    os.remove(beat)
+    check("stop hook: asks to start a missing listener, at most every 30 min", asked.get("decision") == "continue"
+          and m.WAIT_CMD in asked.get("reason", "") and quiet == ["", "", "", ""]
+          and again.get("decision") == "continue", f"{asked} {quiet} {again}")
+
+    no_entry = child("m.agy_ancestor = lambda: 1; m.SETTINGS = '/nonexistent'; m.stop_hook()",
+                     stdin=json.dumps({"conversationId": ME, "terminationReason": "NO_TOOL_CALL"})).stdout.strip()
+    check("stop hook: quiet when the user didn't allow the listener command", no_entry == "", no_entry)
+
+    # list_agents / send_message warn when the caller's own listener isn't running.
+    note = m.listener_note(ME)
+    open(beat, "w").close()
+    check("own-listener note only when it isn't running", m.WAIT_CMD in note and m.listener_note(ME) == "")
+    os.remove(beat)
 
     # MCP server survives malformed requests.
     reqs = ['{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1,2]}',

@@ -34,12 +34,15 @@ if agy plugin list 2>/dev/null | grep -qE '^- agy-send-message \('; then agy plu
 if agy plugin list 2>/dev/null | grep -qE '^- agy-mail \('; then agy plugin uninstall agy-mail; fi
 rm -rf "/tmp/agy-mail-$(id -u)" "$HOME/.config/agy-mail"
 agy plugin install ./plugin/agy-send-message
-# Optional: let sessions use the 4 message tools without an approval question each time.
+# Optional: let sessions send and receive without approval questions (4 message tools + the exact listener command).
 case "${1:-}" in
   --allow-tools) allow=y ;;
   --no-allow-tools) allow=n ;;
   *) if [ -t 0 ]; then
-       printf "Let agy sessions use the message tools without asking each time? [y/N] "
+       echo "Let agy sessions send and receive messages without asking you each time? This allows the 4 message"
+       echo "tools and the exact listener command. Where agy's terminal sandbox is unavailable (some Ubuntu setups),"
+       echo "the listener then runs outside the sandbox; it only reads its own message folder."
+       printf "Allow? [y/N] "
        read -r allow || allow=n
      else
        allow=ask
@@ -48,7 +51,7 @@ esac
 case "$allow" in
   y|Y|yes|Yes|YES) python3 -I scripts/permissions.py add ;;
   ask) echo "Not changing agy permissions: no terminal to ask the user. Ask the user whether agy sessions may" \
-            "use the message tools without approval questions; only if they say yes, run:" \
+            "send and receive messages without approval questions (message tools + listener command); only if they say yes, run:" \
             "python3 -I scripts/permissions.py add" ;;
   *) echo "Not changing agy permissions. To allow later: python3 -I scripts/permissions.py add" ;;
 esac

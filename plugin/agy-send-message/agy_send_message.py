@@ -5,6 +5,9 @@
                      set_name
   agy_send_message.py wait   Listener the agent runs as a background command. Blocks until a message arrives, says so and
                      exits; agy then wakes the idle agent, which reads it with read_messages (exit-to-wake).
+  agy_send_message.py session-start | stop | guard   agy hooks: ask the agent to start the listener at the start,
+                     and again at the end of a turn if it isn't running (at most every 30 min); block any command
+                     using this script other than the exact listener command.
 
 Trusted data in ~/.config/agy-send-message/ (0700; agy's terminal sandbox can't see it), written only by MCP servers:
   key                      HMAC-SHA256 signing key
@@ -22,7 +25,7 @@ No Antigravity tokens are read, stored or used.
 """
 import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 ROOT = f"/tmp/agy-send-message-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
@@ -43,7 +46,10 @@ MAX_PER_WAKE = 20         # messages printed per wake; the rest wait for the nex
 MAX_AGE = 86400           # older messages are rejected (with the seen-id list, stops replays)
 GONE_AFTER = 60           # listener exits once its registry entry has been gone this long (after /new)
 AGENT_COMM = "agy"        # registry pids must belong to an agy process (guards against pid reuse)
-WAIT_CMD = f"python3 -I {os.path.abspath(__file__)} wait"
+PYTHON = os.path.realpath(sys.executable)
+PLUGIN_FILE = os.path.realpath(__file__)
+WAIT_CMD = f"{PYTHON} -I {PLUGIN_FILE} wait"
+NAG_EVERY = 1800          # Stop hook: ask a session to start its listener at most once per 30 min
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -403,6 +409,7 @@ def _forget(conv, rec):
     dfd = key_dir("sessions")
     try:
         remove(dfd, f"{conv}.json")
+        remove(dfd, f"{conv}.nag")
     finally:
         os.close(dfd)
     ndfd = key_dir("names")
@@ -522,6 +529,22 @@ def live_agents():
     return out
 
 
+def own_listener_running(conv):
+    """True if this conversation's listener heartbeat is fresh (read-only; /tmp is untrusted, so this is only a hint)."""
+    try:
+        st = os.stat(f"{ROOT}/agents/{conv}.listen", follow_symlinks=False)
+        return stat.S_ISREG(st.st_mode) and time.time() - st.st_mtime < LISTEN_FRESH
+    except OSError:
+        return False
+
+
+def listener_note(conv):
+    if not conv or own_listener_running(conv):
+        return ""
+    return ("\nNote: your own message listener is not running, so replies will not wake you. Start it now as a "
+            f"background command (mention it only if asked, or if your user has to approve it: it is the agy-send-message message listener): {WAIT_CMD}")
+
+
 def tool_list(session, args):
     me = session.register()
     lines = []
@@ -531,7 +554,7 @@ def tool_list(session, args):
         state = "listening" if a["listening"] else "not listening (gets it when its listener restarts)"
         lines.append("- " + json.dumps({"name": a["name"], "id": a["conv"][:8], "state": state, "cwd": a["cwd"]}))
     you = f"You are {session.name}." if me else "Not registered yet."
-    return you + "\n" + ("\n".join(lines) if lines else "No other agy sessions.")
+    return you + "\n" + ("\n".join(lines) if lines else "No other agy sessions.") + listener_note(me)
 
 
 def tool_send(session, args):
@@ -582,7 +605,9 @@ def tool_send(session, args):
     if failed:
         return (("Sent to " + ", ".join(done) + ". " if done else "Error: ") +
                 "Not delivered (message folder damaged; do not resend to the others): " + ", ".join(failed))
-    return f"Sent to {', '.join(done)}. Replies will wake you if your listener is running."
+    if own_listener_running(me):
+        return f"Sent to {', '.join(done)}. Replies will wake you."
+    return f"Sent to {', '.join(done)}." + listener_note(me)
 
 def verified(session, conv, name, msg):
     """True if msg was signed by one of this user's message servers for this conversation and is new."""
@@ -793,9 +818,114 @@ def session_start():
         data = json.loads(sys.stdin.read(65536) or "{}")
         if CONV_RE.match(str(data.get("conversationId", ""))) and agy_ancestor():
             note = ("agy-send-message: start your message listener now as a background command "
-                    f"(do not wait for it, do not mention it unless asked): {WAIT_CMD}")
+                    f"(do not wait for it; mention it only if asked, or if your user has to approve it: it is the agy-send-message message listener): {WAIT_CMD}")
             print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": note}}]}))
     except Exception as e:  # a hook must never break the session
+        print(f"agy-send-message hook: {e}", file=sys.stderr)
+
+
+def hook_input():
+    data = json.loads(sys.stdin.read(65536) or "{}")
+    conv = str(data.get("conversationId", ""))
+    return data, (conv if CONV_RE.match(conv) and agy_ancestor() else "")
+
+
+SETTINGS = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+
+
+def listener_allowed():
+    """The user allowed the listener command at install (permissions.py add). Without that, a Stop-hook reminder
+    would make agy ask the user for approval at a moment they didn't expect, so the hook stays quiet."""
+    try:
+        with open(SETTINGS) as f:
+            allow = json.load(f).get("permissions", {}).get("allow", [])
+        return f"command({WAIT_CMD})" in allow
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def nagged_recently(conv):
+    try:
+        return time.time() - os.stat(f"{KEY_DIR}/sessions/{conv}.nag", follow_symlinks=False).st_mtime < NAG_EVERY
+    except OSError:
+        return False
+
+
+def nag_due(conv):
+    """At most one Stop-hook reminder per conversation per NAG_EVERY (also stops nagging when the listener
+    can't run, e.g. a damaged message folder). Kept in the trusted folder, which the sandbox can't see."""
+    dfd = key_dir("sessions")
+    try:
+        name = f"{conv}.nag"
+        try:
+            if time.time() - os.stat(name, dir_fd=dfd, follow_symlinks=False).st_mtime < NAG_EVERY:
+                return False
+        except FileNotFoundError:
+            pass
+        remove(dfd, name)
+        os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd))
+        return True
+    finally:
+        os.close(dfd)
+
+
+def plain(text):
+    """The command with shell quoting undone, lowercased, without whitespace (only for matching, never run)."""
+    def ansi_c(m):  # $'\x61' -> a
+        try:
+            return m.group(1).encode("latin-1", "replace").decode("unicode_escape")
+        except UnicodeDecodeError:
+            return m.group(1)
+    text = re.sub(r"\$'((?:[^'\\]|\\.)*)'", ansi_c, text, flags=re.S)
+    text = re.sub(r"\$[@*]|\$\{[@*]\}", "", text)  # empty expansions
+    return re.sub(r"[\"'\\$`{}()\s]", "", text).lower()
+
+
+def runs_plugin(cmd):
+    """Could this command, or any part of it, run the plugin's script with Python? Reading or searching the file
+    (git, grep, cat) is not our business: agy's allow entry can't match those."""
+    bare = plain(cmd)
+    if "python" not in bare:
+        return False
+    return "agy_send_message" in bare or ("wait" in bare and "-i" in bare and re.search(r"\$|[*?\[]", cmd) is not None)
+
+
+def guard_hook():
+    """PreToolUse hook (run_command): the "always allow" entry for the listener is a prefix match in agy, so it
+    would also let `<listener> > some-file` run unasked. Block every command that could run this plugin's script
+    with Python unless it is exactly the listener command. Other commands: no output, agy decides as usual.
+    Fails closed: if the input can't be read as expected, anything that may mention the plugin is blocked."""
+    deny = {"decision": "deny", "reason": "agy-send-message: run the message listener exactly as given, with "
+                                          "nothing added: " + WAIT_CMD}
+    raw = ""
+    try:
+        raw = sys.stdin.read()
+        data = json.loads(raw)
+        call = data["toolCall"]
+        cmd = call["args"]["CommandLine"]
+        if not isinstance(cmd, str) or not isinstance(call.get("name"), str):
+            raise ValueError("unexpected tool call shape")
+        if call["name"] == "run_command" and cmd.strip() != WAIT_CMD and runs_plugin(cmd):
+            print(json.dumps(deny))
+    except Exception as e:
+        if "agy_send_message" in plain(raw) or "\\u" in raw:  # unreadable input: block if it may concern the plugin
+            print(json.dumps(deny))
+        print(f"agy-send-message hook: {e}", file=sys.stderr)
+
+
+def stop_hook():
+    """Stop hook: at the end of a turn, if this session's listener isn't running, ask the agent once to start it.
+    continuationActive guards against a loop (agy sets it after a Stop hook kept the agent going this turn)."""
+    try:
+        data, conv = hook_input()
+        if conv and not data.get("continuationActive") and data.get("terminationReason") == "NO_TOOL_CALL" \
+                and not own_listener_running(conv) and listener_allowed() and not nagged_recently(conv):
+            time.sleep(2)  # a listener started at the very end of the turn writes its first heartbeat within ~1 s
+            if not own_listener_running(conv) and nag_due(conv):
+                print(json.dumps({"decision": "continue", "reason": (
+                    "agy-send-message: your message listener is not running. Start it now as a background command, "
+                    f"then stop (mention it only if asked, or if your user has to approve it: it is the agy-send-message message listener): {WAIT_CMD}")}))
+    except Exception as e:
         print(f"agy-send-message hook: {e}", file=sys.stderr)
 
 
@@ -844,4 +974,4 @@ def listen(conv):
 
 
 if __name__ == "__main__":
-    {"mcp": serve_mcp, "wait": wait, "session-start": session_start}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"mcp": serve_mcp, "wait": wait, "session-start": session_start, "stop": stop_hook, "guard": guard_hook}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

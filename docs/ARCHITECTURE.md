@@ -46,6 +46,8 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 | Piece | Lifetime | Job |
 |---|---|---|
 | `hooks.json` → `session-start` | once per conversation | Inject a one-line system note: start the listener |
+| `hooks.json` → `guard` | before each agent command | Block any command that runs the plugin's script with Python, except the exact listener command (the "always allow" entry is a prefix match) |
+| `hooks.json` → `stop` | end of each turn | If this session's listener isn't running, ask the agent to start it (at most every 30 min) |
 | `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
 | `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
 | `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "N new message(s): call read_messages, then restart me" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |

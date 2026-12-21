@@ -2,6 +2,13 @@
   "agy-send-message-start": {
     "SessionStart": [
       { "type": "command", "command": "python3 -I ./agy_send_message.py session-start", "timeout": 10 }
+    ],
+    "PreToolUse": [
+      { "matcher": "run_command",
+        "hooks": [ { "type": "command", "command": "python3 -I ./agy_send_message.py guard", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "type": "command", "command": "python3 -I ./agy_send_message.py stop", "timeout": 10 }
     ]
   }
 }

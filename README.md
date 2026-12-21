@@ -26,8 +26,8 @@ sandboxed command can't fake a sender. (Called `agy-mail` before 0.6.0.)
 git clone https://github.com/abdoulayesow/agy-send-message.git && ./agy-send-message/scripts/install.sh
 ```
 
-The script runs a self-test, installs the plugin and asks one question: may agy sessions use the message tools
-without an approval prompt each time? Then **restart your agy sessions**; each joins on its first prompt.
+The script runs a self-test, installs the plugin and asks one question: may agy sessions send and receive
+messages without an approval prompt each time (the 4 message tools and the exact listener command)? Then **restart your agy sessions**; each joins on its first prompt.
 
 - New computer, step by step: [docs/DEPLOY.md](docs/DEPLOY.md)
 - Letting an AI agent install it for you: point it to [AGENTS.md](AGENTS.md)
@@ -55,9 +55,8 @@ read the files they name and reply with a thorough, unbiased review."* Then tell
 When you are done, ask agy-tech-lead for a review and apply its feedback."* The developer asks on its own, the
 tech lead wakes up, reviews the files and replies. More: [docs/PATTERNS.md](docs/PATTERNS.md).
 
-Not using agy's default **auto** mode? Then agy asks before each start of the listener, and the listener runs
-outside agy's sandbox. "Always allow" for that command stops the questions; that's your call
-([details](docs/DEPLOY.md#3-approval-questions)).
+Where agy's sandbox is unavailable (some Ubuntu setups) or outside auto mode, the listener runs outside the
+sandbox; it only touches its own message folder ([details](docs/DEPLOY.md#3-approval-questions)).
 
 ## How it works
 
@@ -93,7 +92,7 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 46 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # 51 offline checks; no agy needed, private temporary folder
 ```
 
 Live tests with 2–5 agy sessions: [docs/research/07](docs/research/07-signed-messages.md).

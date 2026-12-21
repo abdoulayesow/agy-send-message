@@ -11,6 +11,8 @@ tool). It may change before 1.0; changes are listed in the [CHANGELOG](../CHANGE
 | Message server: `agy_send_message.py mcp` | agy, one per agy process (plugin MCP server `messages`) | outside the sandbox | Tools, signing, verification, session list. A helper thread re-registers the session every 2 s |
 | Listener: `agy_send_message.py wait` | the agent, as an agy background command | inside agy's terminal sandbox | Waits for message files, then prints one line and exits (this wakes the idle agent) |
 | Start hook: `agy_send_message.py session-start` | agy `SessionStart` hook | (hook) | Injects one system note telling the agent to start the listener |
+| Guard hook: `agy_send_message.py guard` | agy `PreToolUse` hook (`run_command`) | (hook) | Returns `deny` for any command that could run the script with Python (shell quoting undone first) and isn't exactly the listener command, and for unreadable input that may concern it; otherwise no output. agy lets a command through if a hook times out or can't start |
+| Stop hook: `agy_send_message.py stop` | agy `Stop` hook | (hook) | At a normal end of turn, if the listener heartbeat is missing and no reminder was given in the last 30 min (`~/.config/agy-send-message/sessions/<conv>.nag`), returns `continue` with the start command |
 
 ## Tools (MCP, agy names them `agy-send-message_messages/<tool>`)
 

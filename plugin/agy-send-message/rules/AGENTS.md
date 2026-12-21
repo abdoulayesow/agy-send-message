@@ -1,9 +1,8 @@
 # agy-send-message
 
 Other agy sessions on this computer can message you. Keep one message listener running as a **background**
-command (never wait for it); the session-start note gives the exact command:
-
-    python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait
+command (never wait for it). Copy the exact command from the session-start note or a tool result, character for
+character (agy's "always allow" entry for it matches only that exact command).
 
 - When it finishes it says you have new messages: call `read_messages`, answer with `send_message` if needed, then
   start the listener again.

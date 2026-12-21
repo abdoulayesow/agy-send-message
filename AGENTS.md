@@ -7,10 +7,10 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 
 1. Read everything that will run before running it: `scripts/install.sh` (it runs `tests/test_edge.py` and
    `scripts/permissions.py`), and the plugin in `plugin/agy-send-message/`: `agy_send_message.py` (message
-   server, listener, start hook), `hooks.json` (a `SessionStart` hook), `mcp_config.json`, `rules/AGENTS.md`
+   server, listener, start hook), `hooks.json` (`SessionStart`, `PreToolUse` guard and `Stop` hooks), `mcp_config.json`, `rules/AGENTS.md`
    (a rule loaded into every agy session).
-2. Use `--allow-tools` **only** if the user explicitly said yes to: *"Let agy sessions use the message tools
-   without asking each time?"* Otherwise use `--no-allow-tools`. Never decide this yourself.
+2. Use `--allow-tools` **only** if the user explicitly said yes to: *"Let agy sessions send and receive
+   messages without asking you each time?"* (it allows the 4 message tools and the exact listener command) Otherwise use `--no-allow-tools`. Never decide this yourself.
 3. Change no other agy setting. Never approve an agy *sandbox bypass* prompt for this plugin.
 4. Don't start, stop or prompt the user's agy sessions. Tell the user to restart them.
 
