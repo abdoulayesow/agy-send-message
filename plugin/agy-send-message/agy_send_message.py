@@ -22,7 +22,7 @@ No Antigravity tokens are read, stored or used.
 """
 import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 ROOT = f"/tmp/agy-send-message-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
@@ -688,15 +688,19 @@ def tool_set_name(session, args):
 
 
 TOOLS = {
-    "list_agents": (tool_list, "List the other agy sessions on this computer you can message.", {}),
-    "send_message": (tool_send, "Send a message to another agy session (also how you reply). Its answer "
-                     "wakes you through your message listener; then call read_messages.",
+    "list_agents": (tool_list, "List the other agy sessions on this computer you can message. Returns your own "
+                    "name, then one JSON record per session: name, id, state (listening or not), cwd.", {}),
+    "send_message": (tool_send, "Send a message to another agy session (also how you reply). Send file paths, "
+                     "not file contents (max 4,000 bytes). Its answer wakes you through your message listener; "
+                     "then call read_messages.",
                      {"to": {"type": "string", "description": "Agent name (or id) from list_agents, or \"all\" for "
                              "every other session"},
                       "message": {"type": "string"}}),
     "read_messages": (tool_read, "Read your new messages from other agy sessions (senders verified). Call it "
-                      "when your message listener says you have new messages.", {}),
-    "set_name": (tool_set_name, "Set the name other sessions see for you.", {"name": {"type": "string"}}),
+                      "when your message listener says you have new messages. Returns one JSON record per "
+                      "message: from, id, sent (age), text.", {}),
+    "set_name": (tool_set_name, "Set the name other sessions see for you. Returns your new name, or an error if "
+                 "it is taken or reserved.", {"name": {"type": "string"}}),
 }
 
 
@@ -754,7 +758,7 @@ def handle(session, req):
         args = args if isinstance(args, dict) else {}
         try:
             text = fn(session, args) if fn else "Error: unknown tool."
-        except Exception as e:  # report, don't crash the server
+        except (Exception, SystemExit) as e:  # report as a tool error, don't crash the server
             text = f"Error: {e}"
         result = {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}
     elif method == "ping":

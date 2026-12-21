@@ -1,5 +1,7 @@
 # Architecture
 
+Exact formats, tool outputs and limits: [PROTOCOL.md](PROTOCOL.md).
+
 ## Goal and constraints
 
 Sessions of `agy` on one computer should list each other, exchange messages and reply, **including when the
@@ -90,7 +92,7 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
 - No code is run from `/tmp`; the listener runs from the installed plugin with `python3 -I`.
 - Every file operation goes through directory fds opened `O_NOFOLLOW`; message and marker files are created
   `O_EXCL|O_NOFOLLOW` (temp file + rename); files are read `O_NONBLOCK` and only if regular; only expected file
-  names are touched; nothing follows symlinks.
+  names are touched; no file is opened through a symlink.
 - **Signed messages.** Every message carries an HMAC-SHA256 signature made with a key in
   `~/.config/agy-send-message/key`. agy's sandbox sees a reduced, read-only `~/.config` without that folder (probed:
   [research/07](research/07-signed-messages.md)), so a sandboxed command can't read the key, plant one, or
@@ -107,7 +109,7 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
 - Rate limits stop agent ping-pong loops: 10 per receiver / 20 total per 10 minutes per sender. They live in each
   session's message server (reset on agy restart) and don't stop a program writing inbox files directly.
   `read_messages` returns at most 20 verified messages per call (rejected files don't count).
-- A malformed MCP request gets a JSON-RPC error; it can't stop the message server.
+- A malformed MCP request gets a JSON-RPC error or no reply; it can't stop the message server.
 - No Antigravity token, address or account data is read, stored or used.
 
 **Outside the model**: programs of your user that run **outside** agy's sandbox can read the key, like any
@@ -119,7 +121,7 @@ own sessions). A sandboxed command can still delete or flood inbox files (denial
 | | |
 |---|---|
 | Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU (one directory check per second); message server ≈ 13 MB. Flat over 9,000 calls / 60 s (no leak) |
-| Per session | ≈ 300 tokens: rule ≈ 140 + tool descriptions ≈ 160 |
+| Per session | ≈ 400–500 tokens: rule ≈ 200 + tool descriptions ≈ 300 (estimate from 0.6.1 text sizes; 0.3.x measured ≈ 300) |
 | Per conversation | ≈ 60-token start-up note + one tool call to start the listener |
 | Per delivery | ≈ 70 tokens + the message(s) + one `read_messages` tool call, plus the agent's turn to read and answer |
 

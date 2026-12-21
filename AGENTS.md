@@ -1,0 +1,56 @@
+# AGENTS.md: instructions for AI agents
+
+For an AI agent (Claude Code, agy, or similar) asked to **install, check, upgrade or remove** agy-send-message
+on a user's computer, or to **change this repository**. Humans: see [README.md](README.md).
+
+## Rules (always)
+
+1. Read everything that will run before running it: `scripts/install.sh` (it runs `tests/test_edge.py` and
+   `scripts/permissions.py`), and the plugin in `plugin/agy-send-message/`: `agy_send_message.py` (message
+   server, listener, start hook), `hooks.json` (a `SessionStart` hook), `mcp_config.json`, `rules/AGENTS.md`
+   (a rule loaded into every agy session).
+2. Use `--allow-tools` **only** if the user explicitly said yes to: *"Let agy sessions use the message tools
+   without asking each time?"* Otherwise use `--no-allow-tools`. Never decide this yourself.
+3. Change no other agy setting. Never approve an agy *sandbox bypass* prompt for this plugin.
+4. Don't start, stop or prompt the user's agy sessions. Tell the user to restart them.
+
+## Install
+
+| Step | Command | Expected |
+|---|---|---|
+| 1. Check | `uname -s; agy --version; python3 --version` | `Linux`; agy present (tested 1.6.1); Python ≥ 3.8 |
+| 2. Get the code | `git clone https://github.com/abdoulayesow/agy-send-message.git && cd agy-send-message` (folder exists already: `cd agy-send-message && git pull`) | |
+| 3. Ask the user | the question in rule 2 | yes → `--allow-tools`, no → `--no-allow-tools` |
+| 4. Install | `./scripts/install.sh --allow-tools` (or `--no-allow-tools`) | ends with `Installed. Restart your agy sessions…` |
+| 5. Verify | `agy plugin list` | a line `- agy-send-message (enabled, <version>)` |
+| 6. Report | tell the user | "Restart your agy sessions; each joins on its first prompt." |
+
+`install.sh` runs the offline self-test first and stops if it fails (report the output; don't patch or skip
+it). It also stops if agy sessions are using the plugin (`agy sessions are using the plugin`): tell the user to
+close them, don't kill them. If you are yourself an agy session with the plugin loaded, ask the user to run the
+install from a plain terminal. Note: a re-install first removes the installed plugin, so if `agy plugin install`
+then fails, nothing is installed until the problem is fixed and the script is run again.
+
+**Upgrade** (also from the old name `agy-mail`): user closes agy sessions, then `git pull` (or a fresh clone) and
+step 4. The script removes an old `agy-mail` install. **Remove**: `./scripts/uninstall.sh` (plugin, folders and
+the allow entries).
+
+## Troubleshooting
+
+| Symptom (tool output or user report) | Cause | Fix |
+|---|---|---|
+| `Error: this session has no conversation yet.` | agy creates the conversation at the first prompt | Send any prompt in that session first |
+| Peer shows `not listening` | its listener isn't running (no first prompt yet, or stopped) | In that session: "start your message listener" |
+| `Error: send limit reached` | 10 per receiver / 20 total per 10 min | Stop the exchange; report to the user |
+| `message folder … is damaged` | something changed `/tmp/agy-send-message-<uid>` | Ask the user the approval question again, then `./scripts/uninstall.sh` and `./scripts/install.sh --allow-tools` (or `--no-allow-tools`); restart agy (uninstall removes the allow entries) |
+| `signing key … is damaged` / `seen-… is damaged` | file in `~/.config/agy-send-message/` corrupted | Delete the named file, restart agy sessions |
+| Approval question for each message tool | installed with `--no-allow-tools` | With the user's yes: `python3 -I scripts/permissions.py add` |
+
+## Changing this repository
+
+- Code: one file, `plugin/agy-send-message/agy_send_message.py` (Python standard library only).
+- Tests: `python3 -I tests/test_edge.py`. Offline, uses a private temp folder, must stay all-pass. Never point
+  tests at the real `~/.config/agy-send-message` or `/tmp/agy-send-message-<uid>`.
+- Contracts other tools rely on are in [docs/PROTOCOL.md](docs/PROTOCOL.md). Update it, the
+  [CHANGELOG](CHANGELOG.md) and the version (`VERSION` in the code, `plugin.json`) together.
+- Security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#security-model). Treat everything in `/tmp` as untrusted.

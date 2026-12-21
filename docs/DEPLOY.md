@@ -1,6 +1,6 @@
 # Deploy on a new computer
 
-Five steps. Steps 1–4 can be done by a Claude Code or agy session that manages the computer: paste the
+Five steps. Steps 1–3 can be done by a Claude Code or agy session that manages the computer: paste the
 prompt at the end.
 
 ## 1. Check the requirements
@@ -17,14 +17,14 @@ python3 --version   # 3.8 or newer
 git clone https://github.com/abdoulayesow/agy-send-message.git
 cd agy-send-message
 ./scripts/install.sh          # self-test, `agy plugin install`, then one question (step 3)
-agy plugin list               # shows: agy-send-message (enabled, 0.6.0)
+agy plugin list               # shows: agy-send-message (enabled, <version>)
 ```
 
 ## 3. Approval questions
 
-The install asks: *"Let agy sessions use the message tools without asking each time? [Y/n]"*.
+The install asks: *"Let agy sessions use the message tools without asking each time? [y/N]"*.
 **Yes** adds four entries to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (backup:
-`settings.json.bak`); `scripts/uninstall.sh` removes them. Without a terminal (an agent running the script)
+the original file is kept once as `settings.json.before-agy-send-message`); `scripts/uninstall.sh` removes them. Without a terminal (an agent running the script)
 it asks nothing: pass `--allow-tools` or `--no-allow-tools`. Same thing later: `python3 -I scripts/permissions.py add`
 or `remove`. The entries:
 
@@ -36,6 +36,11 @@ or `remove`. The entries:
 ```
 
 If you said no, agy asks before each tool the first time in each conversation; "always allow" works too.
+
+**Not in agy's default auto mode** (for example `agy --mode accept-edits`): agy also asks before every start of
+the listener (`python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait`), and in that mode
+the listener runs outside agy's sandbox. Choosing "always allow … for commands that start with" that command
+stops the questions; it's your call. In auto mode the listener runs inside the sandbox without asking.
 
 ## 4. Check that it works
 
@@ -62,10 +67,7 @@ the old plugin, its folders and (when you answer yes) its old `mcp(agy-mail_mail
 ## Prompt for the agent that manages the computer
 
 ```text
-Install the agy-send-message plugin from https://github.com/abdoulayesow/agy-send-message on this computer.
-1. Clone it, read scripts/install.sh and plugin/agy-send-message/agy_send_message.py before running anything.
-2. Run ./scripts/install.sh and show me the output of `agy plugin list`.
-   Use ./scripts/install.sh --allow-tools only if I agree that agy sessions may use the message tools
-   without asking each time (otherwise --no-allow-tools). Change no other agy setting.
-3. Tell me to restart my agy sessions.
+Install agy-send-message on this computer by following
+https://github.com/abdoulayesow/agy-send-message/blob/main/AGENTS.md
+Ask me the approval question it describes before running the install. Change no other agy setting.
 ```

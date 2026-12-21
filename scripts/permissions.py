@@ -3,7 +3,7 @@
   python3 -I permissions.py add      add the 4 entries to ~/.gemini/antigravity-cli/settings.json
   python3 -I permissions.py remove   remove them (and entries left by the old agy-mail plugin)
 
-Only `permissions.allow` is touched; the file is backed up to settings.json.bak first.
+Only `permissions.allow` is touched; the original file is kept once as settings.json.before-agy-send-message.
 """
 import json, os, sys
 
@@ -22,9 +22,9 @@ def main(action):
     if not isinstance(data, dict):
         raise SystemExit(f"{SETTINGS}: not a JSON object; not changed")
     perms = data.setdefault("permissions", {})
-    allow = perms.setdefault("allow", [])
-    if not isinstance(perms, dict) or not isinstance(allow, list):
+    if not isinstance(perms, dict) or not isinstance(perms.setdefault("allow", []), list):
         raise SystemExit(f"{SETTINGS}: unexpected 'permissions' format; not changed")
+    allow = perms["allow"]
     before = list(allow)
     allow[:] = [e for e in allow if e not in OLD and (action == "add" or e not in ENTRIES)]
     if action == "add":
@@ -33,8 +33,9 @@ def main(action):
         print("agy permissions: nothing to change")
         return
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    if os.path.exists(SETTINGS):
-        with open(SETTINGS) as f, open(SETTINGS + ".bak", "w") as b:
+    backup = SETTINGS + ".before-agy-send-message"
+    if os.path.exists(SETTINGS) and not os.path.exists(backup):  # keep the very first original
+        with open(SETTINGS) as f, open(backup, "w") as b:
             b.write(f.read())
     tmp = SETTINGS + ".agy-send-message.tmp"
     with open(tmp, "w") as f:
@@ -44,7 +45,7 @@ def main(action):
         os.chmod(tmp, os.stat(SETTINGS).st_mode & 0o777)
     os.replace(tmp, SETTINGS)
     print(f"agy permissions: {'added' if action == 'add' else 'removed'} the message tools "
-          f"({SETTINGS}; backup: settings.json.bak)")
+          f"({SETTINGS}; original kept as settings.json.before-agy-send-message)")
 
 
 if __name__ == "__main__":
