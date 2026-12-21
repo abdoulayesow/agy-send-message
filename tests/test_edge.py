@@ -1,23 +1,23 @@
-"""Edge cases for agy_mail.py that don't need live agy sessions.  Run: python3 -I tests/test_edge.py
+"""Edge cases for agy_send_message.py that don't need live agy sessions.  Run: python3 -I tests/test_edge.py
 
-Uses a private temporary mailbox (never /tmp/agy-mail-<uid>), writes no bytecode, cleans up after itself.
+Uses a private temporary message folder (never /tmp/agy-send-message-<uid>), writes no bytecode, cleans up after itself.
 """
 import sys
 sys.dont_write_bytecode = True
 import json, os, shutil, subprocess, tempfile, time  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PLUGIN = os.path.join(HERE, "..", "plugin", "agy-mail")
+PLUGIN = os.path.join(HERE, "..", "plugin", "agy-send-message")
 sys.path.insert(0, PLUGIN)
-import agy_mail as m  # noqa: E402
+import agy_send_message as m  # noqa: E402
 
-m.ROOT = tempfile.mkdtemp(prefix="agy-mail-test-")
-m.KEY_DIR = os.path.join(m.ROOT, "config", "agy-mail")
+m.ROOT = tempfile.mkdtemp(prefix="agy-send-message-test-")
+m.KEY_DIR = os.path.join(m.ROOT, "config", "agy-send-message")
 m.AGENT_COMM = None  # fake sessions are this python process, not agy
 m.held = lambda pid, conv: True  # ... and hold no agy presence lock
 ME, PEER = "11111111-0000-0000-0000-00000000000a", "11111111-0000-0000-0000-00000000000b"
-# Prelude for child processes: same private mailbox, no agy parent lookup.
-PRELUDE = (f"import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {PLUGIN!r}); import agy_mail as m; "
+# Prelude for child processes: same private message folder, no agy parent lookup.
+PRELUDE = (f"import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {PLUGIN!r}); import agy_send_message as m; "
            f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.AGENT_COMM = None; m.held = lambda pid, conv: True; m.agy_ancestor = lambda: None; ")
 
 
@@ -30,7 +30,7 @@ def child(code, conv=None, stdin=None, timeout=10):
 
 
 def delivered(out):
-    return [json.loads(l.split(": ", 1)[1]) for l in out.splitlines() if l.startswith("agy-mail message")]
+    return [json.loads(l.split(": ", 1)[1]) for l in out.splitlines() if l.startswith("agy-send-message message")]
 
 
 def drop(conv, n, **fields):
@@ -93,7 +93,7 @@ try:
           all(s.startswith("Sent") for s in sent[:10]) and sent[10].startswith("Error: send limit"), sent[10])
 
     out = child("m.wait()", conv=PEER).stdout
-    check("listener announces mail without bodies or senders",
+    check("listener announces messages without bodies or senders",
           "10 new message(s)" in out and "read_messages" in out and "msg 0" not in out and "agy-a" not in out, out)
     got = m.tool_read(peer, {})
     check("read_messages: 10 messages, in order, sender verified",
@@ -138,11 +138,11 @@ try:
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)  # replay of a delivered message
     got = m.tool_read(peer, {})
     check("replayed message rejected", not delivered(got) and "1 message(s) rejected" in got, got)
-    fresh = Fake(PEER, "agy-b")  # a restarted mail server for the same conversation
+    fresh = Fake(PEER, "agy-b")  # a restarted message server for the same conversation
     fresh.agy_pid = peer.agy_pid
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)
     got = m.tool_read(fresh, {})
-    check("replay rejected after a mail server restart", not delivered(got) and "1 message(s) rejected" in got, got)
+    check("replay rejected after a message server restart", not delivered(got) and "1 message(s) rejected" in got, got)
     renamed = signed(PEER, 7, text="renamed")
     os.rename(os.path.join(inbox, f"{renamed['id']}.json"), os.path.join(inbox, "1700000001.000000-0000beef.json"))
     got = m.tool_read(peer, {})
@@ -207,7 +207,7 @@ try:
     check("5 sessions starting at once get 5 different names", len(set(names)) == 5 and all(names), names)
     m.live_agents()  # racers exited: cleaned up
 
-    # Two readers on one inbox (two mail servers): every message read exactly once.
+    # Two readers on one inbox (two message servers): every message read exactly once.
     msgs = [signed(PEER, 100 + i, text=str(i)) for i in range(30)]
     code = ("m.MAX_PER_WAKE = 100; import json; s = m.Session(); "
             f"print(json.dumps([x['text'] for x in m.read_inbox(s, {PEER!r})[0]]))")
@@ -232,12 +232,31 @@ try:
     got = m.tool_read(peer, {})
     check("reader skips a junk message and delivers the next", [x["text"] for x in delivered(got)] == ["after junk"]
           and "1 message(s) rejected" in got, got[-300:])
-    os.mkdir(os.path.join(m.ROOT, "agents", PEER + ".listen.tmp"))
+    # Planted non-files where the listener writes its heartbeat: moved aside, listener keeps working.
     os.symlink("/etc/hostname", os.path.join(m.ROOT, "agents", ME + ".listen"))
+    signed(ME, 10, text="still works")
     p = child("m.wait()", conv=ME)
-    check("damaged mailbox: one line, no traceback, no restart", "do not restart" in p.stdout.lower()
+    check("planted heartbeat link: listener still announces mail", "1 new message(s)" in p.stdout
           and "Traceback" not in p.stderr, p.stdout + p.stderr[-200:])
-    os.remove(os.path.join(m.ROOT, "agents", ME + ".listen"))
+    os.mkdir(os.path.join(m.ROOT, "agents", ME + ".listen"))
+    p = child("m.wait()", conv=ME)
+    check("planted heartbeat dir: listener still announces mail", "1 new message(s)" in p.stdout, p.stdout + p.stderr[-200:])
+    m.tool_read(me, {})
+    for f in os.listdir(os.path.join(m.ROOT, "agents")):
+        if f.startswith(".junk-"):
+            os.rmdir(os.path.join(m.ROOT, "agents", f)) if os.path.isdir(os.path.join(m.ROOT, "agents", f)) and not os.path.islink(os.path.join(m.ROOT, "agents", f)) else os.remove(os.path.join(m.ROOT, "agents", f))
+
+    # Inbox made read-only by a sandboxed command: permissions restored, message read, no wake loop.
+    stuck = signed(PEER, 11, text="after chmod")
+    os.chmod(inbox, 0o500)
+    got = m.tool_read(peer, {})
+    check("read-only inbox repaired: message delivered", [x["text"] for x in delivered(got)] == ["after chmod"]
+          and os.stat(inbox).st_mode & 0o777 == 0o700, got)
+    check("message shows its age", '"sent": "just now"' in got, got)
+
+    # Reserved names.
+    check("reserved names refused", all("reserved" in m.tool_set_name(me, {"name": n}) for n in ("user", "System")))
+
     check("name check rejects a trailing newline", m.NAME_RE.match("evil\n") is None)
 
     p = child("m.wait()")
@@ -260,7 +279,7 @@ try:
     check("/new: one entry per agy process, name kept", peer.name == "agy-b" and NEW in convs and PEER not in convs
           and not os.path.exists(os.path.join(m.ROOT, "agents", PEER + ".json")), f"{peer.name} {convs}")
 
-    # SessionStart hook outside agy: silent, no failure, mailbox untouched.
+    # SessionStart hook outside agy: silent, no failure, message folder untouched.
     p = child("m.session_start()", stdin=json.dumps({"conversationId": ME, "cwd": "/x"}))
     check("hook is silent and safe outside agy", p.returncode == 0 and p.stdout == "", p.stdout + p.stderr)
 

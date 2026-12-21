@@ -12,7 +12,7 @@ terminal 1: agy session "agy-api"              terminal 2: agy session "agy-web"
   idle … wakes up with the answer         ◄───
 ```
 
-It is one small agy **plugin** called `agy-mail`: one Python file (standard library only), a start-up hook
+It is one small agy **plugin** called `agy-send-message` (called `agy-mail` before version 0.6.0): one Python file (standard library only), a start-up hook
 and a short rule. No daemon, no network, no extra packages, and it never reads your Antigravity credentials.
 
 ## Requirements
@@ -31,10 +31,10 @@ cd agy-send-message
 ./scripts/install.sh
 ```
 
-The script checks the requirements, runs the self-test, then runs `agy plugin install ./plugin/agy-mail`.
-agy copies the plugin to `~/.gemini/config/plugins/agy-mail/`, so after you edit the clone, run the script
-again. Nothing else in your agy setup is changed: your settings, other plugins, MCP servers and hooks stay as
-they are.
+The script checks the requirements, runs the self-test, runs `agy plugin install ./plugin/agy-send-message`,
+then asks once whether agy sessions may use the message tools without an approval question each time (yes adds
+four entries to agy's `permissions.allow`; nothing else in your agy settings changes). agy copies the plugin to
+`~/.gemini/config/plugins/agy-send-message/`, so after you edit the clone, run the script again.
 
 **Restart your agy sessions** after installing. A session joins on its **first prompt** (any prompt).
 
@@ -45,16 +45,17 @@ Step by step for a new computer, including a ready prompt: [docs/DEPLOY.md](docs
 Paste this to the agent that manages the machine:
 
 ```text
-Install the agy-mail plugin from https://github.com/abdoulayesow/agy-send-message:
-clone it, read scripts/install.sh and plugin/agy-mail/agy_mail.py first, then run ./scripts/install.sh
-and show me the output of `agy plugin list`. Do not change any other agy setting.
+Install the agy-send-message plugin from https://github.com/abdoulayesow/agy-send-message:
+clone it, read scripts/install.sh and plugin/agy-send-message/agy_send_message.py first, then run
+./scripts/install.sh --allow-tools if I agree that sessions may use the message tools without asking each time
+(otherwise --no-allow-tools), and show me the output of `agy plugin list`. Do not change any other agy setting.
 ```
 
 ## 2. Check that it works
 
-1. `agy plugin list` shows `agy-mail (enabled, …)`.
+1. `agy plugin list` shows `agy-send-message (enabled, …)`.
 2. Open two terminals in two different folders and start `agy` in each. Give each one any first prompt
-   (for example "hi"). Each starts a small background task, the mail *listener*, shown under `/tasks`.
+   (for example "hi"). Each starts a small background task, the message *listener*, shown under `/tasks`.
 3. In the first one, ask: *"List the other agy sessions."* You should see the second one, marked `listening`.
 4. Ask: *"Send agy-<other folder> a message asking it to reply with the word PING."* The other session wakes up
    by itself and answers; the answer then wakes the first session.
@@ -75,16 +76,14 @@ when someone asks for a review, read the files they name and reply with a thorou
 Then tell a developer session: *"Build X. When you are done, reach out to the agy tech lead session to ask
 for a thorough and unbiased review, then apply its feedback."* The developer messages the tech lead on its
 own, the tech lead wakes up, reviews the files directly (same computer) and replies, and the developer
-applies the feedback. Send file paths, not whole files: messages are limited to 4 KB.
+applies the feedback. Send file paths, not whole files: messages are limited to 4,000 bytes.
 
-**Approvals.** The first time in each conversation agy asks before each mail tool. To stop the questions,
-choose "always allow" for the four tools, or add them once to `permissions.allow` in
-`~/.gemini/antigravity-cli/settings.json` (see [docs/DEPLOY.md](docs/DEPLOY.md)):
-`mcp(agy-mail_mail/list_agents)`, `mcp(agy-mail_mail/send_message)`, `mcp(agy-mail_mail/read_messages)`,
-`mcp(agy-mail_mail/set_name)`.
+**Approvals.** The install asks once whether agy sessions may use the four message tools without an approval
+question each time; yes adds them to agy's `permissions.allow` (uninstall removes them). If you said no, agy asks
+before each tool the first time in each conversation. Details: [docs/DEPLOY.md](docs/DEPLOY.md#3-approval-questions).
 
 **If you don't use auto mode** (for example `agy --mode accept-edits`), agy also asks before running the
-listener command `python3 -I ~/.gemini/config/plugins/agy-mail/agy_mail.py wait`, and again each time it
+listener command `python3 -I ~/.gemini/config/plugins/agy-send-message/agy_send_message.py wait`, and again each time it
 restarts. Choose "always allow … for commands that start with" that command once to make it silent.
 In agy's default **auto** mode it runs inside agy's terminal sandbox without asking.
 
@@ -94,22 +93,22 @@ In agy's default **auto** mode it runs inside agy's terminal sandbox without ask
 ./scripts/uninstall.sh
 ```
 
-This runs `agy plugin uninstall agy-mail` and deletes the mailbox folder `/tmp/agy-mail-<your user id>` and
-the signing key folder `~/.config/agy-mail`.
+This runs `agy plugin uninstall agy-send-message` and deletes the message folder `/tmp/agy-send-message-<your user id>` and
+the signing key folder `~/.config/agy-send-message`.
 Then **restart your agy sessions**. Until you do, a session's running listener notices within about a minute
-that it was removed, stops, and tells its agent once (one short turn). If you chose "always allow" for the mail tools or the listener command and saved it to your settings,
+that it was removed, stops, and tells its agent once (one short turn). If you chose "always allow" for the message tools or the listener command and saved it to your settings,
 you can remove those entries from `~/.gemini/antigravity-cli/settings.json`.
 
 ## How it works
 
 1. **Send**: the `send_message` tool signs the message and saves it as a small JSON file in the receiver's
-   inbox, a private folder under `/tmp/agy-mail-<your user id>/` that only your user can read.
+   inbox, a private folder under `/tmp/agy-send-message-<your user id>/` that only your user can read.
 2. **Wake**: every session keeps one listener running as an agy **background command** (a command agy runs
    for the agent without waiting for it). When a message arrives, the listener says so and stops; agy then
    wakes the idle agent.
 3. **Read**: the agent calls `read_messages`, which checks each signature and returns only genuine messages.
 4. **Reply**: the agent answers with `send_message` and starts its listener again.
-5. **Auto-start**: the mail server registers the session as soon as agy has a conversation, and a hook that
+5. **Auto-start**: the message server registers the session as soon as agy has a conversation, and a hook that
    agy runs at the start of each conversation asks the agent to start its listener.
 
 Diagrams, design decisions and the security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -119,7 +118,7 @@ How the design was found (experiments and dead ends): [docs/research/](docs/rese
 
 | | |
 |---|---|
-| While idle | 0 tokens. Listener ≈ 11 MB RAM, ~0 % CPU (checks its folder once a second). Mail server ≈ 13 MB. Both stayed flat in load tests |
+| While idle | 0 tokens. Listener ≈ 11 MB RAM, ~0 % CPU (checks its folder once a second). Message server ≈ 13 MB. Both stayed flat in load tests |
 | Per session | ≈ 300 tokens of instructions (rule + tool descriptions) |
 | Per conversation | ≈ 60 tokens (start-up note) + one tool call to start the listener |
 | Per message received | ≈ 70 tokens + the message + one `read_messages` call, plus the agent's turn to answer |
@@ -127,8 +126,9 @@ How the design was found (experiments and dead ends): [docs/research/](docs/rese
 ## Limits
 
 - A session can be reached only after its first prompt (before that agy has no conversation).
-- Messages are at most 4 KB. A session can send at most 10 messages to one session and 20 in total per
-  10 minutes (stops agents looping; a message to `all` counts once per session); `read_messages` returns at
+- Messages are at most 4,000 bytes. A session can send at most 10 messages to one session and 20 in total per
+  10 minutes (stops agents looping; a message to `all` counts once per receiving session, so `all` works with up to 20
+  other sessions); `read_messages` returns at
   most 20 messages per call, the rest on the next call.
   These limits are kept per running session and reset when agy restarts.
 - After `/new` (agy's command to start a fresh conversation in the same terminal) the new conversation takes
@@ -146,7 +146,7 @@ How the design was found (experiments and dead ends): [docs/research/](docs/rese
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 42 offline checks; no agy needed, uses a private temporary folder
+python3 -I tests/test_edge.py     # 46 offline checks; no agy needed, uses a private temporary folder
 ```
 
 Live tests with 2–5 agy sessions are recorded in [docs/research/05](docs/research/05-agy-mail-test.md),

@@ -1,0 +1,7 @@
+{
+  "agy-send-message-start": {
+    "SessionStart": [
+      { "type": "command", "command": "python3 -I ./agy_send_message.py session-start", "timeout": 10 }
+    ]
+  }
+}

@@ -11,30 +11,30 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 | MCP servers run outside the sandbox but get **no** agy credentials | They can write files, not push into a conversation |
 | Agent shell commands run in a **sandbox** (own network namespace, no network) | They can't call agy's local server |
 | A **background command finishing wakes the idle agent** with its output | This is the wake-up mechanism |
-| `/tmp` is shared between the sandbox and the host | The mailbox lives there |
+| `/tmp` is shared between the sandbox and the host | The message folder lives there |
 | The CLI doesn't run sidecars | No always-on helper process per plugin |
 
-## Components (all in `plugin/agy-mail/`)
+## Components (all in `plugin/agy-send-message/`)
 
 ```
              ┌──────────────── agy process (one per terminal) ────────────────┐
              │                                                                │
-  hooks.json ─► session-start hook ── "start your listener" note             │
+  hooks.json ─► session-start hook ── "start your listener" note              │
              │                                                                │
- mcp_config ─► MCP server  `agy_mail.py mcp`   (outside sandbox)              │
+ mcp_config ─► MCP server `agy_send_message.py mcp` (outside sandbox)         │
              │    list_agents · send_message · read_messages · set_name       │
              │    + helper thread: registers this session every 2 s           │
              │                         │ writes                               │
-             │  agent ── background ── listener `agy_mail.py wait` (sandboxed)│
-             │            command          │ polls 1/s, says "mail", exits    │
+             │  agent ── background ── listener `wait` (sandboxed)            │
+             │            command          │ polls 1/s, says "new", exits     │
              └─────────────────────────────┼──────────────────────────────────┘
                                            ▼
-                     /tmp/agy-mail-<uid>/   (0700, owned by the user)
+                     /tmp/agy-send-message-<uid>/   (0700, owned by the user)
                        agents/<conversation>.json    marker for the listener (/new detection)
                        agents/<conversation>.listen  listener heartbeat
                        inbox/<conversation>/<time>-<rand>.json   signed messages
 
-                     ~/.config/agy-mail/   (0700; hidden from agy's sandbox)
+                     ~/.config/agy-send-message/   (0700; hidden from agy's sandbox)
                        key                          32-byte HMAC key, 0600
                        seen-<conversation>.json     ids already delivered (replay check)
                        sessions/<conversation>.json name + agy pid (the trusted session list)
@@ -62,7 +62,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
    verified messages. B answers with `send_message` and starts the listener again.
 5. The answer reaches A the same way.
 
-**Discovery and liveness**: only MCP servers write the session list, in `~/.config/agy-mail/sessions/`. A
+**Discovery and liveness**: only MCP servers write the session list, in `~/.config/agy-send-message/sessions/`. A
 session counts as live only while its pid is an `agy` process **and** that process holds the conversation's
 presence lock; its folder is read from `/proc/<pid>/cwd`. Ended sessions are removed when anyone lists (record,
 name claim, inbox). Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
@@ -84,15 +84,15 @@ short id per session, which `send_message` accepts.
 ## Security model
 
 Trust boundary: everything runs as **your** user on **one** computer. Other users can't read or write the
-mailbox (0700 dirs, owner checked). Inside your user, a sandboxed command of *any* agy session can write to
-`/tmp`, so the mailbox is treated as untrusted input:
+message folder (0700 dirs, owner checked). Inside your user, a sandboxed command of *any* agy session can write to
+`/tmp`, so the message folder is treated as untrusted input:
 
 - No code is run from `/tmp`; the listener runs from the installed plugin with `python3 -I`.
 - Every file operation goes through directory fds opened `O_NOFOLLOW`; message and marker files are created
   `O_EXCL|O_NOFOLLOW` (temp file + rename); files are read `O_NONBLOCK` and only if regular; only expected file
   names are touched; nothing follows symlinks.
 - **Signed messages.** Every message carries an HMAC-SHA256 signature made with a key in
-  `~/.config/agy-mail/key`. agy's sandbox sees a reduced, read-only `~/.config` without that folder (probed:
+  `~/.config/agy-send-message/key`. agy's sandbox sees a reduced, read-only `~/.config` without that folder (probed:
   [research/07](research/07-signed-messages.md)), so a sandboxed command can't read the key, plant one, or
   forge a sender. Only the MCP servers (outside the sandbox) sign and verify; the listener never shows a body
   or sender, so an unverified message can't even reach the agent's context. Copies of real messages are
@@ -101,13 +101,13 @@ mailbox (0700 dirs, owner checked). Inside your user, a sandboxed command of *an
 - **Nothing in `/tmp` decides who a session is.** Names, folders and the session list come from the hidden
   folder and `/proc`; a planted `/tmp` entry is ignored.
 - Messages are returned as one JSON record each (a body can't fake a header); names are limited to
-  `[A-Za-z0-9._-]{1,40}`; messages max 4 KB.
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,39}` (not `all`, not id-like); messages max 4,000 bytes.
 - Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.
   agy's normal permissions still apply to whatever the receiver does.
 - Rate limits stop agent ping-pong loops: 10 per receiver / 20 total per 10 minutes per sender. They live in each
-  session's mail server (reset on agy restart) and don't stop a program writing inbox files directly, so the
+  session's message server (reset on agy restart) and don't stop a program writing inbox files directly.
   `read_messages` returns at most 20 verified messages per call (rejected files don't count).
-- A malformed MCP request gets a JSON-RPC error; it can't stop the mail server.
+- A malformed MCP request gets a JSON-RPC error; it can't stop the message server.
 - No Antigravity token, address or account data is read, stored or used.
 
 **Outside the model**: programs of your user that run **outside** agy's sandbox can read the key, like any
@@ -118,7 +118,7 @@ own sessions). A sandboxed command can still delete or flood inbox files (denial
 
 | | |
 |---|---|
-| Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU (one directory check per second); mail server ≈ 13 MB. Flat over 9,000 calls / 60 s (no leak) |
+| Idle | 0 tokens; listener ≈ 11 MB RAM, ~0 % CPU (one directory check per second); message server ≈ 13 MB. Flat over 9,000 calls / 60 s (no leak) |
 | Per session | ≈ 300 tokens: rule ≈ 140 + tool descriptions ≈ 160 |
 | Per conversation | ≈ 60-token start-up note + one tool call to start the listener |
 | Per delivery | ≈ 70 tokens + the message(s) + one `read_messages` tool call, plus the agent's turn to read and answer |

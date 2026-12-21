@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "mail": {
-      "command": "python3",
-      "args": ["-I", "${PLUGIN_ROOT}/agy_mail.py", "mcp"]
-    }
-  }
-}

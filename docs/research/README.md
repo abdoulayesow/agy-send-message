@@ -1,6 +1,7 @@
 # Research notes
 
-How the design was found, in order. Written during the experiment; kept for context.
+How the design was found, in order. Written during the experiment; kept for context. The plugin was called
+`agy-mail` until version 0.5.1, so these notes use that name.
 
 | Note | Topic |
 |---|---|

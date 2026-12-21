@@ -1,7 +1,0 @@
-{
-  "agy-mail-start": {
-    "SessionStart": [
-      { "type": "command", "command": "python3 -I ./agy_mail.py session-start", "timeout": 10 }
-    ]
-  }
-}

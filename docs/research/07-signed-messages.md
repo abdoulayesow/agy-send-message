@@ -46,3 +46,16 @@ Problems found in 0.4.0: the seen-id list was read through the 16 KB cap (replay
 Live retest (5 sessions, same setup): all registered by themselves with 5 distinct names; list, targeted
 send (only agy-b-2 woke), send to all (4 ACKs) PASS. Planted /tmp entry "agy-b" (fake conversation, live agy
 pid) not listed and not used: the message went to the real agy-b. Forged unsigned message rejected.
+
+## 0.6.0 — renamed agy-mail -> agy-send-message; adversarial review fixes
+- Plugin, tools (`agy-send-message_messages/<tool>`, confirmed live: no approval prompt with the new allow
+  entries), folders (`~/.config/agy-send-message`, `/tmp/agy-send-message-<uid>`), wording ("message").
+- install.sh asks once to add the 4 allow entries (`--allow-tools` / `--no-allow-tools` without a terminal);
+  uninstall removes them; refuses to run while agy sessions use the plugin; removes an old agy-mail install.
+- Review fixes: folder modes always reset to 0700 (a sandboxed `chmod 0500 inbox` caused a wake loop);
+  unclaimable files dropped and counted; a planted dir/FIFO/link at the heartbeat is moved aside (it used to stop
+  the listener for good); each message shows its age and a warning when older than 10 min; forget re-checks the
+  record under the lock; the registry lock waits at most 5 s; reserved names (user, system, ...).
+- Probe (sandboxed command): plugin code under `~/.gemini/config/plugins/` is visible but not writable;
+  `~/.gemini/antigravity-cli/` not writable.
+- Offline: 46/46. Live: 2 sessions, round trip OK.

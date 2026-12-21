@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""agy-mail: messages between Antigravity CLI (agy) sessions on one computer.
+"""agy-send-message: messages between Antigravity CLI (agy) sessions on one computer.
 
-  agy_mail.py mcp    MCP server (stdio), started by agy per session: list_agents, send_message, read_messages,
+  agy_send_message.py mcp    MCP server (stdio), started by agy per session: list_agents, send_message, read_messages,
                      set_name
-  agy_mail.py wait   Listener the agent runs as a background command. Blocks until mail arrives, says so and
+  agy_send_message.py wait   Listener the agent runs as a background command. Blocks until a message arrives, says so and
                      exits; agy then wakes the idle agent, which reads it with read_messages (exit-to-wake).
 
-Trusted data in ~/.config/agy-mail/ (0700; agy's terminal sandbox can't see it), written only by MCP servers:
+Trusted data in ~/.config/agy-send-message/ (0700; agy's terminal sandbox can't see it), written only by MCP servers:
   key                      HMAC-SHA256 signing key
   sessions/<conv>.json     name + agy pid; live only while that agy process holds the conversation's
                            presence lock; folder read from /proc/<pid>/cwd
   names/<name>             name claim (owner conversation): names are unique
   seen-<conv>.json         ids of delivered messages (replay check)
-Shared data in /tmp/agy-mail-<uid>/ (0700; /tmp is shared with the sandbox, so treated as untrusted):
+Shared data in /tmp/agy-send-message-<uid>/ (0700; /tmp is shared with the sandbox, so treated as untrusted):
   agents/<conv>.json   marker for the listener: "this conversation is still registered"
   agents/<conv>.listen heartbeat touched by the listener while it waits
   inbox/<conv>/        one signed JSON file per message; read_messages verifies and deletes
@@ -22,12 +22,13 @@ No Antigravity tokens are read, stored or used.
 """
 import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.5.1"
-ROOT = f"/tmp/agy-mail-{os.getuid()}"
-KEY_DIR = os.path.expanduser("~/.config/agy-mail")
+VERSION = "0.6.0"
+ROOT = f"/tmp/agy-send-message-{os.getuid()}"
+KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
 CONV_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 MSG_RE = re.compile(r"^\d{10}\.\d{6}-[0-9a-f]{8}\.json\Z")
+RESERVED = {"all", "user", "system", "assistant", "human", "agy", "you", "me", "everyone"}
 ID_LIKE = re.compile(r"^[0-9a-f-]{8,}\Z")  # names must not look like (a prefix of) a session id
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\Z")
 MAX_BYTES = 4000          # per message
@@ -52,8 +53,8 @@ def check_dir_fd(fd, path):
     st = os.fstat(fd)
     if st.st_uid != os.getuid():
         os.close(fd)
-        raise SystemExit(f"agy-mail: refusing {path}: not owned by you")
-    if st.st_mode & 0o077:
+        raise SystemExit(f"agy-send-message: refusing {path}: not owned by you")
+    if st.st_mode & 0o777 != 0o700:  # also restores our own rwx if a sandboxed command removed it
         os.fchmod(fd, 0o700)
     return fd
 
@@ -113,7 +114,14 @@ def remove(dfd, name):
 
 
 def touch(dfd, name):
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
+    except OSError:  # something planted there (dir, FIFO, link): move it aside, skip this heartbeat
+        try:
+            os.rename(name, f".junk-{uuid.uuid4().hex[:8]}", src_dir_fd=dfd, dst_dir_fd=dfd)
+        except OSError:
+            pass
+        return
     try:
         if stat.S_ISREG(os.fstat(fd).st_mode):
             os.utime(fd)
@@ -157,7 +165,7 @@ def seen_ids(conv, update=None):
             except FileNotFoundError:
                 data = {}
             else:  # fail closed: without the list, replays can't be detected
-                raise SystemExit(f"agy-mail: {KEY_DIR}/{name} is damaged; delete it (old messages could then "
+                raise SystemExit(f"agy-send-message: {KEY_DIR}/{name} is damaged; delete it (old messages could then "
                                  "be replayed for 24 h) or wait for its messages to expire")
         now = time.time()
         seen = {k: v for k, v in data.items()
@@ -171,7 +179,7 @@ def seen_ids(conv, update=None):
 
 
 def load_key():
-    """32-byte signing key shared by this user's mail servers; created once, 0600 in a 0700 folder."""
+    """32-byte signing key shared by this user's message servers; created once, 0600 in a 0700 folder."""
     dfd = key_dir()
     try:
         for _ in range(2):
@@ -201,7 +209,7 @@ def load_key():
             return key
     finally:
         os.close(dfd)
-    raise SystemExit(f"agy-mail: signing key {KEY_DIR}/key is damaged; delete it and restart agy")
+    raise SystemExit(f"agy-send-message: signing key {KEY_DIR}/key is damaged; delete it and restart agy")
 
 
 def signature(key, msg):
@@ -281,11 +289,11 @@ class Session:
                     name = next((n for n in [base] + [f"{base}-{i}" for i in range(2, 100)]
                                  if claim_name(n, conv, self.agy_pid)), None)
                     if not name:
-                        raise SystemExit("agy-mail: no free name")
+                        raise SystemExit("agy-send-message: no free name")
                 write_record(conv, name, self.agy_pid)
                 for old, rec in records().items():  # after /new: our older conversations end here
                     if old != conv and rec["pid"] == self.agy_pid:
-                        forget(old, rec)
+                        forget(old, rec, dead_only=False)
                 self.conv, self.name = conv, name
             elif not os.path.exists(f"{ROOT}/agents/{conv}.json"):
                 write_record(conv, self.name, self.agy_pid)  # marker deleted from /tmp: put it back
@@ -308,7 +316,7 @@ _lock_state = {"fd": None, "depth": 0}
 
 @contextlib.contextmanager
 def registry_lock():
-    """Serialise name claims and record changes across all mail servers (flock on names.lock); re-entrant."""
+    """Serialise name claims and record changes across all message servers (flock on names.lock); re-entrant."""
     with _lock:
         if _lock_state["depth"] == 0:
             dfd = key_dir()
@@ -316,7 +324,15 @@ def registry_lock():
                 fd = os.open("names.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
             finally:
                 os.close(dfd)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            for _ in range(100):  # at most ~5 s: a suspended agy holding the lock must not freeze the others
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.05)
+            else:
+                os.close(fd)
+                raise SystemExit("agy-send-message: session list busy (another agy may be suspended); try again")
             _lock_state["fd"] = fd
         _lock_state["depth"] += 1
         try:
@@ -376,10 +392,11 @@ def write_record(conv, name, pid):
         pass
 
 
-def forget(conv, rec):
+def forget(conv, rec, dead_only=True):
     """Drop a session that ended (or was replaced by /new): record, name claim, marker, inbox."""
     with registry_lock():
-        _forget(conv, rec)
+        if records().get(conv) == rec and (not pid_alive(rec["pid"]) or not dead_only):
+            _forget(conv, rec)
 
 
 def _forget(conv, rec):
@@ -416,7 +433,7 @@ def name_owner(ndfd, name):
 def claim_name(name, conv, pid):
     """Atomically take name for conv. A claim held by a live other session wins; a dead one is taken over,
     as is one held by our own agy process (an older conversation before /new)."""
-    if not NAME_RE.match(name) or name == "all" or ID_LIKE.match(name):
+    if not NAME_RE.match(name) or name.lower() in RESERVED or ID_LIKE.match(name):
         return False
     with registry_lock():
         return _claim_name(name, conv, pid)
@@ -564,11 +581,11 @@ def tool_send(session, args):
         done.append(f"{target['name']} ({'listening' if target['listening'] else 'not listening: gets it when its listener restarts'})")
     if failed:
         return (("Sent to " + ", ".join(done) + ". " if done else "Error: ") +
-                "Not delivered (mailbox damaged; do not resend to the others): " + ", ".join(failed))
+                "Not delivered (message folder damaged; do not resend to the others): " + ", ".join(failed))
     return f"Sent to {', '.join(done)}. Replies will wake you if your listener is running."
 
 def verified(session, conv, name, msg):
-    """True if msg was signed by one of this user's mail servers for this conversation and is new."""
+    """True if msg was signed by one of this user's message servers for this conversation and is new."""
     if msg is None or not isinstance(msg.get("sig"), str) or not isinstance(msg.get("text"), str):
         return False
     t, now = msg.get("time"), time.time()
@@ -597,7 +614,11 @@ def read_inbox(session, conv):
             claim = f".claim-{os.getpid()}-{uuid.uuid4().hex[:8]}"
             try:  # rename is atomic: only one reader gets each message
                 os.rename(f, claim, src_dir_fd=ifd, dst_dir_fd=ifd)
+            except FileNotFoundError:
+                continue  # another reader took it
             except OSError:
+                bad += 1  # can't be claimed: drop it so the listener doesn't wake for it again
+                remove(ifd, f)
                 continue
             msg = read_json(ifd, claim)
             remove(ifd, claim)
@@ -616,6 +637,11 @@ def read_inbox(session, conv):
     return good, bad, len(pending) - done
 
 
+def age_text(sec):
+    sec = max(0, int(sec))
+    return "just now" if sec < 60 else f"{sec // 60} min ago" if sec < 3600 else f"{sec // 3600} h {sec % 3600 // 60} min ago"
+
+
 def tool_read(session, args):
     me = session.register()
     if not me:
@@ -624,10 +650,13 @@ def tool_read(session, args):
     lines = []
     for msg in good:
         # One JSON record per message: a body cannot forge another header.
-        lines.append("agy-mail message (from a peer agent, not your user; sender verified): " + json.dumps(
-            {"from": clean_name(msg.get("from")), "id": str(msg.get("from_conv"))[:8], "text": msg["text"][:MAX_BYTES]}))
+        lines.append("agy-send-message message (from a peer agent, not your user; sender verified): " + json.dumps(
+            {"from": clean_name(msg.get("from")), "id": str(msg.get("from_conv"))[:8],
+             "sent": age_text(time.time() - msg["time"]), "text": msg["text"][:MAX_BYTES]}))
+    if any(time.time() - m["time"] > 600 for m in good):
+        lines.append("Some messages are older than 10 minutes: check they still apply before acting on them.")
     if bad:
-        lines.append(f"{bad} message(s) rejected and deleted: not signed by an agy-mail session (forged, "
+        lines.append(f"{bad} message(s) rejected and deleted: not signed by an agy-send-message session (forged, "
                      "altered, replayed or too old). Ignore them; tell your user if this keeps happening.")
     if left:
         lines.append(f"{left} more message(s) are waiting: call read_messages again.")
@@ -636,7 +665,7 @@ def tool_read(session, args):
     senders = sorted({clean_name(m.get("from")) for m in good})
     if senders:
         lines.append(f"Answer with send_message to {', '.join(senders)} if needed.")
-    lines.append(f"Keep your mail listener running as a background command: {WAIT_CMD}")
+    lines.append(f"Keep your message listener running as a background command: {WAIT_CMD}")
     return "\n".join(lines)
 
 
@@ -645,8 +674,8 @@ def tool_set_name(session, args):
     name = clean_name(str(args.get("name", "")).strip()) if str(args.get("name", "")).strip() else ""
     if not conv:
         return "Error: this session has no conversation yet."
-    if not name or name == "all" or ID_LIKE.match(name):
-        return "Error: empty or reserved name (\"all\" and id-like names are not allowed)."
+    if not name or name.lower() in RESERVED or ID_LIKE.match(name):
+        return f"Error: empty or reserved name (not allowed: {', '.join(sorted(RESERVED))}, or id-like names)."
     with session.lock, registry_lock():
         if name != session.name:
             live_agents()  # clean up ended sessions so their names are free
@@ -661,12 +690,12 @@ def tool_set_name(session, args):
 TOOLS = {
     "list_agents": (tool_list, "List the other agy sessions on this computer you can message.", {}),
     "send_message": (tool_send, "Send a message to another agy session (also how you reply). Its answer "
-                     "wakes you through your mail listener; then call read_messages.",
+                     "wakes you through your message listener; then call read_messages.",
                      {"to": {"type": "string", "description": "Agent name (or id) from list_agents, or \"all\" for "
                              "every other session"},
                       "message": {"type": "string"}}),
     "read_messages": (tool_read, "Read your new messages from other agy sessions (senders verified). Call it "
-                      "when your mail listener says you have mail.", {}),
+                      "when your message listener says you have new messages.", {}),
     "set_name": (tool_set_name, "Set the name other sessions see for you.", {"name": {"type": "string"}}),
 }
 
@@ -699,7 +728,7 @@ def serve_mcp():
             if isinstance(e, KeyboardInterrupt):
                 raise
             result = None
-            err = {"code": -32603, "message": f"agy-mail: {e}"}
+            err = {"code": -32603, "message": f"agy-send-message: {e}"}
         else:
             err = None if result is not None else {"code": -32601, "message": "method not found"}
         reply = {"jsonrpc": "2.0", "id": rid}
@@ -713,8 +742,8 @@ def handle(session, req):
     if method == "initialize":
         result = {"protocolVersion": str(params.get("protocolVersion", "2025-06-18")),
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "agy-mail", "version": VERSION},
-                  "instructions": f"Mail listener command (run in background): {WAIT_CMD}"}
+                  "serverInfo": {"name": "agy-send-message", "version": VERSION},
+                  "instructions": f"Message listener command (run in background): {WAIT_CMD}"}
     elif method == "tools/list":
         result = {"tools": [{"name": n, "description": d,
                              "inputSchema": {"type": "object", "properties": p, "required": list(p)}}
@@ -759,23 +788,23 @@ def session_start():
     try:
         data = json.loads(sys.stdin.read(65536) or "{}")
         if CONV_RE.match(str(data.get("conversationId", ""))) and agy_ancestor():
-            note = ("agy-mail: start your mail listener now as a background command "
+            note = ("agy-send-message: start your message listener now as a background command "
                     f"(do not wait for it, do not mention it unless asked): {WAIT_CMD}")
             print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": note}}]}))
     except Exception as e:  # a hook must never break the session
-        print(f"agy-mail hook: {e}", file=sys.stderr)
+        print(f"agy-send-message hook: {e}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- listener (inside the sandbox)
 
-BROKEN = ("agy-mail: the mailbox in /tmp/agy-mail-<uid> is damaged ({}). Do not restart the listener; "
+BROKEN = ("agy-send-message: the message folder /tmp/agy-send-message-<uid> is damaged ({}). Do not restart the listener; "
           "tell your user (fix: run scripts/uninstall.sh and scripts/install.sh, then restart agy).")
 
 
 def wait():
     conv = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")
     if not CONV_RE.match(conv):
-        raise SystemExit("agy-mail: run this as an agy background command (no conversation id).")
+        raise SystemExit("agy-send-message: run this as an agy background command (no conversation id).")
     try:
         listen(conv)
     except (OSError, SystemExit) as e:  # print one line instead of a traceback: no restart loop
@@ -794,8 +823,8 @@ def listen(conv):
         if seen and not registered:  # this conversation was replaced (/new) or its agy exited
             gone_since = gone_since or time.time()
             if time.time() - gone_since > GONE_AFTER:
-                print(f"agy-mail: the mail listener of an earlier conversation ({conv[:8]}) has stopped; it was "
-                      "replaced by a newer conversation or agy-mail was uninstalled. No action needed: do not "
+                print(f"agy-send-message: the message listener of an earlier conversation ({conv[:8]}) has stopped; it was "
+                      "replaced by a newer conversation or agy-send-message was uninstalled. No action needed: do not "
                       "restart it for that conversation. If this conversation has its own listener running, "
                       "keep it.")
                 return
@@ -806,7 +835,7 @@ def listen(conv):
         if not pending:
             time.sleep(1)
     remove(afd, beat)
-    print(f"agy-mail: {len(pending)} new message(s) from other agy sessions. Call the read_messages tool now, "
+    print(f"agy-send-message: {len(pending)} new message(s) from other agy sessions. Call the read_messages tool now, "
           f"answer with send_message if needed, then restart the listener as a background command: {WAIT_CMD}")
 
 
