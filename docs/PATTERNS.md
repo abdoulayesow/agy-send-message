@@ -52,6 +52,14 @@ one after the other takes 2 each, so the seventh is refused until you type somet
 
 Name the sessions explicitly and say what "done" looks like ("reply with a table", "reply DONE when finished").
 
+## News without a wake-up
+
+> When the build is done, let agy-web know. No reply needed.
+
+The agent sends it with `no_reply: true`. An idle receiver stays idle and sees it at its next turn, whatever starts that turn. Use it
+for status and results nobody waits for; if the receiver must act now, send a normal message. It doesn't count towards the
+12-message limit, but does towards the send limits.
+
 ## Anti-patterns
 
 | Don't | Do instead |

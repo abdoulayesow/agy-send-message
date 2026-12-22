@@ -142,8 +142,9 @@ try:
     odd["sig"] = "\u00e9" * 64  # non-ASCII signature must not crash the reader
     m.write_json(m.open_dir("inbox", PEER), f"{odd['id']}.json", odd)
     got = read(peer, {})
-    check("only the genuine message passes (forged, altered, wrong inbox, too old, odd sig rejected)",
-          [x["text"] for x in delivered(got)] == ["real"] and "5 message(s) rejected" in got, got)
+    check("only the genuine message passes (forged, altered, wrong inbox, odd sig rejected; too old deleted)",
+          [x["text"] for x in delivered(got)] == ["real"] and "4 message(s) rejected" in got
+          and "1 message(s) expired" in got, got)
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)  # replay of a delivered message
     got = read(peer, {})
     check("replayed message rejected", not delivered(got) and "1 message(s) rejected" in got, got)
@@ -424,7 +425,7 @@ try:
 
     USER, WAKE = ("USER_EXPLICIT", "USER_INPUT"), ("SYSTEM", "SYSTEM_MESSAGE")
     A, B, C = (f"33333333-0000-0000-0000-00000000000{x}" for x in "abc")
-    sleepers = [subprocess.Popen(["sleep", "60"]) for _ in range(3)]
+    sleepers = [subprocess.Popen(["sleep", "120"]) for _ in range(3)]
     a, b, c = Fake(A, "hop-a"), Fake(B, "hop-b"), Fake(C, "hop-c")
     for one, proc in zip((a, b, c), sleepers):
         one.agy_pid = proc.pid
@@ -579,6 +580,96 @@ try:
     check("transcript: a folder in its place leaks no file handles", len(os.listdir("/proc/self/fd")) == before)
     restart()
 
+    # Messages that need no reply: no wake, shown at the next turn, outside the hop count.
+    def tell(src, to, text="fyi", flag=True):
+        return m.tool_send(src, {"to": to, "message": text, "no_reply": flag})
+
+    def turn(conv, allowed=True, **extra):
+        return child(f"m.agy_ancestor = lambda: 1; m.listener_allowed = lambda: {allowed}; m.turn_start_hook()", stdin=json.dumps(dict({"conversationId": conv}, **extra))).stdout
+
+    def listener(conv, seconds):
+        p = subprocess.Popen([sys.executable, "-I", "-c", PRELUDE + "m.wait()"], stdout=subprocess.PIPE, text=True,
+                             env=dict(os.environ, ANTIGRAVITY_CONVERSATION_ID=conv))
+        try:
+            return p.communicate(timeout=seconds)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            return "still listening"
+
+    none = turn(B)
+    r = tell(a, "hop-b", "tests are green")
+    check("no reply: sender is told that nobody is woken", "without waking" in r and "Replies will" not in r
+          and "listener" not in r, r)
+    check("no reply: listener keeps listening, Stop hook has nothing to announce", listener(B, 2.5) == "still listening"
+          and not m.waiting(B))
+    hint = turn(B)
+    check("no reply: announced at the start of a turn only", none == "" and turn(B, invocationNum=3) == ""
+          and "1 message(s)" in json.loads(hint)["injectSteps"][0]["systemMessage"]["systemMessage"]
+          and json.loads(turn(B, invocationNum="0")) == json.loads(hint) and "tests are green" not in hint
+          and turn("x") == "", hint)
+    send(c, b, "a question")
+    check("no reply: a normal message still wakes; no second hint then", "1 new message(s)" in listener(B, 5) and turn(B) == "")
+    got = read(b, {})
+    check("no reply: read together, marked, only the question is to be answered",
+          [(x["text"], x.get("no_reply")) for x in delivered(got)] == [("a question", None), ("tests are green", True)]
+          and "send_message to hop-c if" in got and "don't answer them" in got
+          and not os.listdir(os.path.join(m.ROOT, "inbox", B)), got)
+    tell(a, "hop-b")
+    first, again = turn(B, allowed=False), turn(B, allowed=False)
+    tell(a, "hop-b")
+    more, always = turn(B, allowed=False), [turn(B), turn(B)]
+    check("tools not allowed: each set of messages announced once; allowed: every turn until read",
+          "1 message(s)" in first and again == "" and "2 message(s)" in more and all(always), f"{first} {again} {more} {always}")
+    read(b, {})
+    old = time.time() - 60
+    signed(B, 840, from_conv=C, id=f"{old:.6f}-{840:08x}", time=old, text="missed")
+    missed = turn(B, allowed=False)
+    tell(a, "hop-b")
+    check("a normal message the agent missed is announced too, alone or with others",
+          "1 message(s)" in missed and "2 message(s)" in turn(B, allowed=False), missed)
+    read(b, {})
+    for i in range(25):
+        a.sent = []
+        tell(a, "hop-b", f"news {i}")
+    send(c, b, "urgent")
+    got = read(b, {})
+    check("no reply: a pile of news doesn't delay a question", delivered(got)[0]["text"] == "urgent"
+          and len(delivered(got)) == 20 and "6 more" in got, got[:300])
+    read(b, {})
+    restart()
+    counts, refused, _ = chain(a, b)
+    check("no reply: still possible after the hop limit, and doesn't reset it", refused.startswith("Error: hop")
+          and tell(a, "hop-b", flag="true").startswith("Sent") and "don't answer them" in read(b, {})
+          and tell(b, "hop-a").startswith("Sent") and len(delivered(read(a, {}))) == 1
+          and send(a, b).startswith("Error: hop limit"))
+    restart()
+    check("no reply: to all", tell(a, "all").startswith("Sent") and len(m.waiting(B, m.NOTE_RE)) == 1
+          and len(m.waiting(C, m.NOTE_RE)) == 1 and not m.waiting(B))
+    restart()
+    a.sent = [(time.time(), B)] * m.PAIR_LIMIT
+    check("no reply: send limits apply", tell(a, "hop-b").startswith("Error: send limit"))
+    restart()
+    box = m.open_dir("inbox", A)
+    for n, change in enumerate(("strip", "add", "rename", "false")):
+        msg = {"id": f"{time.time():.6f}-{n:08x}", "from": "hop-b", "from_conv": B, "to_conv": A, "time": time.time(),
+               "hops": 1, "text": change}
+        if change != "add":
+            msg["no_reply"] = change != "false"
+        msg["sig"] = m.signature(m.load_key(), msg)
+        if change == "strip":
+            del msg["no_reply"]
+        if change == "add":
+            msg["no_reply"] = True
+        m.write_json(box, msg["id"] + (".note.json" if change == "add" else ".json"), msg)
+    os.close(box)
+    got = read(a, {})
+    check("no reply: the mark can't be added, removed or hidden", not delivered(got) and "4 message(s) rejected" in got, got)
+    tools = m.handle(a, {"method": "tools/list"})["tools"]
+    check("no_reply is optional, other arguments stay required", [t["inputSchema"]["required"] for t in tools]
+          == [[], ["to", "message"], [], ["name"]], tools)
+    restart()
+
     # Messages are deleted only after the answer is out.
     a_inbox = os.path.join(m.ROOT, "inbox", A)
 
@@ -658,7 +749,7 @@ try:
 
     # Leftovers of old conversations.
     GONE, sess = "44444444-0000-0000-0000-000000000001", os.path.join(m.KEY_DIR, "sessions")
-    stale = [os.path.join(sess, GONE + ".nag"), os.path.join(sess, GONE + ".mail"), os.path.join(sess, GONE + ".read"),
+    stale = [os.path.join(sess, GONE + ".nag"), os.path.join(sess, GONE + ".mail"), os.path.join(sess, GONE + ".read"), os.path.join(sess, GONE + ".turn"),
              os.path.join(m.KEY_DIR, f"seen-{GONE}.json")]
     keep = [os.path.join(sess, PEER + ".nag"), os.path.join(sess, "notes.nag"), os.path.join(m.KEY_DIR, "seen-x.json"),
             os.path.join(m.KEY_DIR, "key"), os.path.join(sess, GONE[:-1] + "2.nag")]

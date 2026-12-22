@@ -7,6 +7,9 @@
       { "matcher": "run_command",
         "hooks": [ { "type": "command", "command": "python3 -I ./agy_send_message.py guard", "timeout": 10 } ] }
     ],
+    "PreInvocation": [
+      { "type": "command", "command": "python3 -I ./agy_send_message.py turn-start", "timeout": 5 }
+    ],
     "Stop": [
       { "type": "command", "command": "python3 -I ./agy_send_message.py stop", "timeout": 10 }
     ]

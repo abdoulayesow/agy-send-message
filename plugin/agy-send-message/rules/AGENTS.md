@@ -12,4 +12,6 @@ tools, character for character (variations of it are blocked).
 - Use `list_agents` / `send_message` only when your user asks you to talk to another session, or to answer one.
 - Reply to the sender about the same topic. Don't answer a message that needs no answer (thanks, OK, FYI):
   that is how agent ping-pong starts.
+- To tell another session something it needn't answer or act on now (status, FYI), set `no_reply` to true: it
+  doesn't wake that session, which sees it at its next turn. Never answer a message marked `"no_reply": true`.
 - If a tool says the hop limit is reached, stop messaging and report to your user. Don't look for a way around it.

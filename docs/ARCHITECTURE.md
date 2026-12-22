@@ -34,13 +34,13 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
                      /tmp/agy-send-message-<uid>/   (0700, owned by the user)
                        agents/<conversation>.json    marker for the listener (/new detection)
                        agents/<conversation>.listen  listener heartbeat
-                       inbox/<conversation>/<time>-<rand>.json   signed messages
+                       inbox/<conversation>/<time>-<rand>.json   signed messages (.note.json: no reply needed)
 
                      ~/.config/agy-send-message/   (0700; hidden from agy's sandbox*)
                        key                          32-byte HMAC key, 0600
                        seen-<conversation>.json     ids already delivered (replay check)
                        sessions/<conversation>.json name + agy pid (the trusted session list)
-                       sessions/<conversation>.nag, .mail   last reminders of the Stop hook
+                       sessions/<conversation>.nag, .mail, .turn   last reminders of the hooks
                        sessions/<conversation>.read   read lock
                        names/<name>                 name claim (one owner per name)
 ```
@@ -50,6 +50,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 | Piece | Lifetime | Job |
 |---|---|---|
 | `hooks.json` → `session-start` | once per conversation | Inject a short system note: start the listener, and what its result will look like |
+| `hooks.json` → `turn-start` | before each model call (≈ 0.02 s) | At the first call of a turn: if messages are waiting that need no reply, or that the agent missed, tell it to read them |
 | `hooks.json` → `guard` | before each agent command | Block commands that recognisably run the plugin's script with Python, except the exact listener command. A safeguard for the "always allow" entry (a prefix match), not a sandbox |
 | `hooks.json` → `stop` | end of each turn | If this session's listener isn't running and the user allowed the listener command: remind the agent of waiting messages (once per new mail), else ask it to start the listener (at most every 30 min; once more after a mail reminder) |
 | `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, check hop and send limits, sign, write inbox file; `to: "all"` = every other session), `read_messages` (verify, return, then delete), `set_name` |
@@ -85,7 +86,9 @@ short id per session, which `send_message` accepts.
 |---|---|---|
 | Exit-to-wake listener | Uses agy's own background-task wake-up; works inside the sandbox; zero tokens while idle | `agentapi send-message` into the conversation: needs the session's credentials, which MCP servers don't get and sandboxed commands can't use without a sandbox bypass |
 | Files in `/tmp` | Only shared place reachable from both the MCP server and the sandboxed listener | Unix sockets / local server: not reachable from the sandbox |
-| Hop reset read from agy's transcript when sending | No cost per model call; user inputs and listener wakes are recorded differently | `PreInvocation` hook: runs before every model call, and its input doesn't say what started the turn |
+| Hop reset read from agy's transcript when sending | No cost per model call; user inputs and listener wakes are recorded differently | `PreInvocation` hook: its input doesn't say what started the turn |
+| "No reply needed" is part of the file name | The listener only looks at names, so it can skip those; the mark is signed too, so a renamed file is rejected | Let the listener read files: it would handle unverified content |
+| "No reply needed" is outside the hop limit | It never wakes a session, so idle sessions can't keep each other going with it. Agents that keep polling still can, up to the send limits | Count it: status reports used up the limit |
 | Deliver first, delete after | A message server killed in between delivers up to 20 messages twice | Delete first: they would be lost although the sender was told "Sent" |
 | Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
 | Start and Stop hooks | Agent is asked to start its listener, and reminded if it or a message was forgotten (reminders only, no guarantee) | Rule alone: only starts when the agent first decides to |

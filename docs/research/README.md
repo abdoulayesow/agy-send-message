@@ -15,3 +15,4 @@ match the current version. The plugin was called
 | [07](07-signed-messages.md) | Signed messages, send to all, trusted session list, sandbox probes, 5-session tests |
 | [09](09-no-approvals.md) | No approval questions: allow entry, guard and Stop hooks |
 | [10](10-hop-limit-and-delivery.md) | Hop limit of 12, live loop test, no messages lost when a reader is killed |
+| [11](11-no-reply-needed.md) | Messages that need no reply: no wake-up, seen at the next turn |

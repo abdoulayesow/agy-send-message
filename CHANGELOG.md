@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 (2026-12-22)
+- **Messages that need no reply.** `send_message` has an optional `no_reply`: the message doesn't wake the receiver, which sees it
+  at its next turn. News no longer costs an idle session a turn. New `PreInvocation` hook (about 0.02 s per model call).
+- At the start of a turn, a session is also told of normal messages it missed, whether or not you allowed the message tools.
+- Messages older than 24 h are reported as expired, no longer as forged.
+- Easier updates: `install.sh` keeps your approval setting, names the open agy sessions if there are any (before the
+  self-test, not after), and says what it is doing.
+- Restart all agy sessions after the upgrade: 0.7.2 sessions don't see messages that need no reply.
+
 ## 0.7.2 (2026-12-22)
 From feedback on the launch post, and offline worst-case tests on a second computer:
 - **Hop limit: agent loops now end.** Each message carries a signed hop count. After 12 messages between agents without

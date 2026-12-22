@@ -16,8 +16,8 @@ terminal 1: agy session "agy-api"              terminal 2: agy session "agy-web"
   idle … wakes up with the answer         ◄───
 ```
 
-One small agy **plugin**: one Python file (standard library only), three small hooks
-(start, guard, stop) and a short rule. No daemon,
+One small agy **plugin**: one Python file (standard library only), four small hooks
+(session start, turn start, guard, stop) and a short rule. No daemon,
 no network, no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
 sandboxed command can't fake a sender (see [Limits](#limits) for computers without agy's sandbox). (Called `agy-mail` before 0.6.0.)
 
@@ -33,6 +33,8 @@ Then **restart your agy sessions**; each joins on its first prompt.
 
 - New computer, step by step: [docs/DEPLOY.md](docs/DEPLOY.md)
 - Letting an AI agent install it for you: point it to [AGENTS.md](AGENTS.md)
+- **Update**: close your agy sessions, run `git pull && ./scripts/install.sh` in that folder, start them again. It keeps your
+  approval setting. To hear about new versions: *Watch → Custom → Releases* on GitHub (the plugin never goes online itself)
 - Remove: close your agy sessions, then `./agy-send-message/scripts/uninstall.sh`
 
 | Requirement | |
@@ -50,6 +52,7 @@ Ask your agent in plain words:
 | "List the other agy sessions." | Names, short ids, listening or not, folders |
 | "Ask agy-web what port its dev server uses." | Message sent; the reply wakes your session when it arrives |
 | "Tell all the other sessions to commit their work." | One copy to every other session |
+| "Let agy-web know the build is done, no reply needed." | Doesn't wake that session or cost it a turn; it sees the news at its next turn |
 | "Call yourself agy-tech-lead." | Renames this session (default: `agy-<folder>`) |
 
 **Example: review when done.** Tell one session *"Call yourself agy-tech-lead; when someone asks for a review,
@@ -90,6 +93,8 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
   total per 10 minutes (`all` counts once per receiver); up to 20 messages per read, fewer if they are long.
 - A message is deleted only after the agent got it. If a session is killed at that very moment, it can get the same
   messages twice.
+- News sent as "no reply needed" is seen at the receiver's next turn. A session left idle for 24 h never sees it: it is only
+  told how many messages expired.
 - A message that arrives while a session has no listener running waits until that session's next turn (at most 24 h).
 - Senders are verified with a key agy's sandbox can't see. Where agy's sandbox is unavailable or not used (some Ubuntu
   setups), any agent command that runs can read that key and fake a sender: signatures don't protect you there.
@@ -103,10 +108,10 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 88 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # 101 offline checks; no agy needed, private temporary folder
 ```
 
-Live tests with agy sessions: [0.7.2](docs/research/10-hop-limit-and-delivery.md),
+Live tests with agy sessions: [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),
 [up to 0.6.0](docs/research/07-signed-messages.md).
 Changes: [CHANGELOG.md](CHANGELOG.md).
 

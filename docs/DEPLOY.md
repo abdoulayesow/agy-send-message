@@ -75,7 +75,8 @@ The second session wakes up by itself and answers. If it doesn't, tell it "start
 | "Tell all the other sessions to commit their work." | One message to every other session |
 | "Call yourself agy-tech-lead." | Renames this session |
 
-**Update**: close your agy sessions, then `git pull && ./scripts/install.sh`, then start them again.
+**Update**: close your agy sessions, then `git pull && ./scripts/install.sh`, then start them again. It keeps the
+approval setting from step 3; `--allow-tools` or `--no-allow-tools` changes it. If sessions are still open, it lists their folders.
 
 **Upgrading from agy-mail (before 0.6.0)**: close your agy sessions and run `./scripts/install.sh`: it removes
 the old plugin, its folders and (whether you answer yes or no) its old entries. If you had

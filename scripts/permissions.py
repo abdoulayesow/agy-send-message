@@ -4,6 +4,7 @@
                                      the listener command (agy matches it as a prefix; the plugin's guard hook blocks
                                      variations of it)
   python3 -I permissions.py remove   remove them (and entries left by older versions and the old agy-mail plugin)
+  python3 -I permissions.py status   print yes (all present), no (none) or partly
 
 Only `permissions.allow` is touched; the original file is kept once as settings.json.before-agy-send-message.
 """
@@ -31,6 +32,10 @@ def main(action):
     if not isinstance(perms, dict) or not isinstance(perms.setdefault("allow", []), list):
         raise SystemExit(f"{SETTINGS}: unexpected 'permissions' format; not changed")
     allow = perms["allow"]
+    if action == "status":
+        found = [e in allow for e in ENTRIES] + [any(isinstance(e, str) and ANY_LISTENER.match(e) for e in allow)]
+        print("yes" if all(found) else "partly" if any(found) else "no")
+        return
     before = list(allow)
     keep = ENTRIES + [LISTENER] if action == "add" else []
     allow[:] = [e for e in allow if e in keep or not (e in OLD or e in ENTRIES or
@@ -60,6 +65,6 @@ def main(action):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("add", "remove"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("add", "remove", "status"):
         raise SystemExit(__doc__)
     main(sys.argv[1])
