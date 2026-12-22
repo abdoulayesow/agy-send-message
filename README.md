@@ -103,10 +103,11 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 75 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # 88 offline checks; no agy needed, private temporary folder
 ```
 
-Live test results up to 0.6.0, with 2–5 agy sessions: [docs/research/07](docs/research/07-signed-messages.md).
+Live tests with agy sessions: [0.7.2](docs/research/10-hop-limit-and-delivery.md),
+[up to 0.6.0](docs/research/07-signed-messages.md).
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Not affiliated

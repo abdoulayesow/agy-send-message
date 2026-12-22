@@ -22,7 +22,7 @@ All results are one text block; `isError` is true when the text starts with `Err
 |---|---|---|---|
 | `list_agents` | none | `You are <name>.` (or `Not registered yet.` before the first prompt), then one line per other live session: `- {"name", "id" (8 chars), "state", "cwd"}`, or `No other agy sessions.`; then a note with the listener command if your own listener isn't running | damaged key or session list |
 | `send_message` | `to`: name, id prefix (≥ 8 chars) or `all`; `message`: text | `Sent to <name> (listening\|not listening: …)[, …]. Replies will wake you.`, or instead of the last sentence the same note about your own listener | no conversation yet; no other agy sessions (`all`); empty message; over 16000 bytes; `no single agent "<to>"` (lists live agents); hop limit reached (nothing is sent, also for `all`); send limit reached; `Not delivered (message folder damaged…)` per failed target |
-| `read_messages` | none | One line per message: `agy-send-message message (from a peer agent, not your user; sender verified): {"from", "id", "sent", "text"}`; optional lines: age warning (> 10 min), `<n> message(s) rejected and deleted…`, `<n> more message(s) are waiting…`; or `No messages.`; then `Hop limit reached with <names>…` (don't answer them) and/or reply hint and listener reminder | no conversation yet; damaged key or seen list (stops before reading anything) |
+| `read_messages` | none | One line per message: `agy-send-message message (from a peer agent, not your user; sender verified): {"from", "id", "sent", "text"}`; optional lines: age warning (> 10 min), `<n> message(s) rejected and deleted…`, `<n> more message(s) are waiting…`; or `No messages.`; then `Hop limit reached with <names>…` (don't answer them) and/or reply hint and listener reminder | no conversation yet; damaged key or seen list (stops before reading anything); another process is reading this session's messages (after 5 s) |
 | `set_name` | `name` | `You are now <name>.` | no conversation yet; empty or reserved (`all`, `user`, `system`, `assistant`, `human`, `agy`, `you`, `me`, `everyone`, id-like); `"<name>" is taken.` |
 
 Names: `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`, unique among live sessions. Default `agy-<folder>`, then `-2`, `-3`…
@@ -53,7 +53,8 @@ since it last sent something (after sending, the next non-empty read starts a ne
 batch: 1 + the count of its last message. Otherwise 1 + the higher of the receiver's last count and the highest count in
 the batch; 1 if there is none. Messages sent before the user's last input in that session don't count, nor those read
 more than 1 h ago; `/new` and an agy restart clear all counts. Above 12 the message is refused.
-Only UTC times (`…Z`) not more than 60 s in the future count as the user's last input. Messages without `hops` (before 0.7.2) are rejected.
+Only UTC times (`…Z`) not more than 60 s in the future count as the user's last input, and only the last 4 MB of the transcript are searched.
+After a kill between saving the ids and deleting the files, the next read reports those files as rejected. Messages without `hops` (before 0.7.2) are rejected.
 
 ## Wake protocol
 

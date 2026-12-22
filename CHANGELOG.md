@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.2 (unreleased)
+## 0.7.2 (2026-12-22)
 From feedback on the launch post, and offline worst-case tests on a second computer:
 - **Hop limit: agent loops now end.** Each message carries a signed hop count. After 12 messages between agents without
   you typing, the next one is refused and the agent is told to report to you. Typing in a session resets its count.

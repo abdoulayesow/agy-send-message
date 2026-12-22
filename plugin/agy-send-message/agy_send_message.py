@@ -15,6 +15,7 @@ MCP servers and the Stop hook:
   sessions/<conv>.json     name + agy pid; live only while that agy process holds the conversation's
                            presence lock; folder read from /proc/<pid>/cwd
   sessions/<conv>.nag, .mail   Stop hook: last listener reminder, last set of messages reminded of
+  sessions/<conv>.read     lock held while messages are read and confirmed
   names/<name>             name claim (owner conversation): names are unique
   seen-<conv>.json         ids of delivered messages (replay check)
 Shared data in /tmp/agy-send-message-<uid>/ (0700; /tmp is shared with the sandbox, so treated as untrusted):
@@ -321,7 +322,7 @@ class Session:
         if self.hop_conv != conv:
             self.clear_hops(conv)
         now, typed = time.time(), last_user_input(conv) if self.hops else 0
-        count = {c: h for c, (h, sent, read) in self.hops.items() if sent >= typed and now - read < HOP_TTL}
+        count = {c: h for c, (h, sent, read) in self.hops.items() if min(sent, read) >= typed and now - read < HOP_TTL}
         latest = max([count.get(c, 0) for c in self.batch] or [0])  # also covers A -> B -> C -> A
         return {t: 1 + (count[t] if t in self.batch and t in count else max(count.get(t, 0), latest)) for t in targets}
 
@@ -780,7 +781,8 @@ def confirm_read(session, delivered=True):
             try:
                 seen_ids(conv, ids)
             except (Exception, SystemExit) as e:
-                print(f"agy-send-message: list of delivered messages not saved: {e}", file=sys.stderr)
+                with contextlib.suppress(Exception):  # stderr may be a log on the same full disk
+                    print(f"agy-send-message: list of delivered messages not saved: {e}", file=sys.stderr, flush=True)
             for i in ids:
                 remove(ifd, f"{i}.json")
     finally:

@@ -29,7 +29,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 | 6. Report | tell the user | "Restart your agy sessions; each joins on its first prompt." |
 
 `install.sh` runs the offline self-test first and stops if it fails (run
-`python3 -I tests/test_edge.py`, about 25 s, and report its output; don't patch or skip it). It also stops if agy sessions are using the plugin (`agy sessions are using the plugin`): tell the user to
+`python3 -I tests/test_edge.py`, about 40 s, and report its output; don't patch or skip it). It also stops if agy sessions are using the plugin (`agy sessions are using the plugin`): tell the user to
 close them, don't kill them. If you are yourself an agy session with the plugin loaded, ask the user to run the
 install from a plain terminal. Note: a re-install first removes the installed plugin, so if `agy plugin install`
 then fails, nothing is installed until the problem is fixed and the script is run again.

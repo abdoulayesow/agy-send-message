@@ -550,6 +550,15 @@ try:
     check("one read stops after 32,000 bytes, the next continues", [len(delivered(x)) for x in reads] == [3, 2]
           and "2 more message(s)" in reads[0], [len(delivered(x)) for x in reads])
 
+    signed(A, 723, from_conv=B, hops=m.MAX_HOPS, time=time.time() + 1800)  # sent before the clock moved back
+    read(a, {})
+    blocked = send(a, b)
+    a.hops = {k: (h, t, seen_at - 10) for k, (h, t, seen_at) in a.hops.items()}
+    transcript(A, USER + (time.time(),))
+    check("typing resets the count also after the clock moved back", blocked.startswith("Error: hop limit")
+          and send(a, b).startswith("Sent"))
+    restart()
+
     # Times in the transcript that would switch the limit off, or be misread.
     def typed_at(*stamps):
         os.makedirs(os.path.dirname(log), exist_ok=True)
@@ -605,6 +614,10 @@ try:
     check("list of delivered messages can't be saved: delivered once, inbox empty, no leftover file",
           len(delivered(full[0])) == 1 and full[1].startswith("No messages.") and not os.listdir(a_inbox)
           and not [f for f in os.listdir(m.KEY_DIR) if f.endswith(".tmp")], full)
+    signed(A, 814, from_conv=B, text="disk full, log too")
+    full = server(A, a.agy_pid, 2, env="import resource; resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)); m.Session.register = lambda s: s.conversation(); sys.stderr = open('/dev/full', 'w'); ")
+    check("... also when the error can't be logged: server goes on", len(full) == 2 and len(delivered(full[0])) == 1
+          and full[1].startswith("No messages.") and not os.listdir(a_inbox), full)
     os.mkdir(os.path.join(a_inbox, "1700005000.000000-0000abcd.json"))
     os.mkdir(os.path.join(a_inbox, "1700005000.000000-0000abcd.json", "x"))
     got = read(a, {})
