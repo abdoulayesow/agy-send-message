@@ -13,12 +13,13 @@ import agy_send_message as m  # noqa: E402
 
 m.ROOT = tempfile.mkdtemp(prefix="agy-send-message-test-")
 m.KEY_DIR = os.path.join(m.ROOT, "config", "agy-send-message")
+m.BRAIN = os.path.join(m.ROOT, "brain")  # agy transcripts
 m.AGENT_COMM = None  # fake sessions are this python process, not agy
 m.held = lambda pid, conv: True  # ... and hold no agy presence lock
 ME, PEER = "11111111-0000-0000-0000-00000000000a", "11111111-0000-0000-0000-00000000000b"
 # Prelude for child processes: same private message folder, no agy parent lookup.
 PRELUDE = (f"import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {PLUGIN!r}); import agy_send_message as m; "
-           f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.AGENT_COMM = None; m.held = lambda pid, conv: True; m.agy_ancestor = lambda: None; ")
+           f"m.ROOT = {m.ROOT!r}; m.KEY_DIR = {m.KEY_DIR!r}; m.BRAIN = {m.BRAIN!r}; m.AGENT_COMM = None; m.held = lambda pid, conv: True; m.agy_ancestor = lambda: None; ")
 
 
 def child(code, conv=None, stdin=None, timeout=10):
@@ -33,6 +34,13 @@ def delivered(out):
     return [json.loads(l.split(": ", 1)[1]) for l in out.splitlines() if l.startswith("agy-send-message message")]
 
 
+def read(session, args):
+    """read_messages as the message server runs it: the messages are confirmed once the answer is out."""
+    out = m.tool_read(session, args)
+    m.confirm_read(session)
+    return out
+
+
 def drop(conv, n, **fields):
     """Write a message file straight into an inbox (as a sandboxed command could)."""
     t = 1700000000 + n if "time" not in fields else fields["time"]
@@ -44,7 +52,7 @@ def drop(conv, n, **fields):
 
 def signed(conv, n, **fields):
     msg = dict({"id": f"{time.time():.6f}-{n:08x}", "from": "agy-a", "from_conv": ME, "to_conv": conv,
-                "time": time.time(), "text": str(n)}, **fields)
+                "time": time.time(), "hops": 1, "text": str(n)}, **fields)
     msg["sig"] = m.signature(m.load_key(), msg)
     m.write_json(m.open_dir("inbox", conv), f"{msg['id']}.json", msg)
     return msg
@@ -75,8 +83,8 @@ try:
 
     r = m.tool_send(me, {"to": "agy-b", "message": ""})
     check("empty message refused", r.startswith("Error: empty"), r)
-    r = m.tool_send(me, {"to": "agy-b", "message": "x" * 4001})
-    check("4 KB limit", "over 4000 bytes" in r, r)
+    r = m.tool_send(me, {"to": "agy-b", "message": "x" * 16001})
+    check("16 KB limit", "over 16000 bytes" in r, r)
     r = m.tool_send(me, {"to": "nobody", "message": "hi"})
     check("unknown target lists names with ids", "agy-b (id 11111111)" in r, r)
     r = m.tool_send(me, {"to": "agy-a", "message": "hi"})
@@ -88,29 +96,30 @@ try:
     m.tool_set_name(me, {"name": "agy-a"})
     check("list shows an id per agent", '"id": "11111111"' in m.tool_list(me, {}))
 
-    sent = [m.tool_send(me, {"to": "agy-b", "message": f"msg {i}"}) for i in range(11)]
-    check("10 per agent per 10 min, 11th refused",
-          all(s.startswith("Sent") for s in sent[:10]) and sent[10].startswith("Error: send limit"), sent[10])
+    sent = [m.tool_send(me, {"to": "agy-b", "message": f"msg {i}"}) for i in range(31)]
+    check("30 per agent per 10 min, 31st refused",
+          all(s.startswith("Sent") for s in sent[:30]) and sent[30].startswith("Error: send limit"), sent[30])
 
     out = child("m.wait()", conv=PEER).stdout
     check("listener announces messages without bodies or senders",
-          "10 new message(s)" in out and "read_messages" in out and "msg 0" not in out and "agy-a" not in out, out)
-    got = m.tool_read(peer, {})
-    check("read_messages: 10 messages, in order, sender verified",
-          [x["text"] for x in delivered(got)] == [f"msg {i}" for i in range(10)]
+          "30 new message(s)" in out and "read_messages" in out and "msg 0" not in out and "agy-a" not in out, out)
+    got = read(peer, {})
+    more = read(peer, {})
+    check("read_messages: 30 messages in two reads, in order, sender verified",
+          [x["text"] for x in delivered(got) + delivered(more)] == [f"msg {i}" for i in range(30)]
           and "sender verified" in got and delivered(got)[0]["from"] == "agy-a", got[:300])
     check("inbox emptied after reading", not os.listdir(inbox))
-    check("nothing to read: 'No messages.'", m.tool_read(peer, {}).startswith("No messages."))
+    check("nothing to read: 'No messages.'", read(peer, {}).startswith("No messages."))
 
     # Flood: 45 unsigned files sorted before 25 real ones -> junk doesn't use up the 20-per-read cap.
     for i in range(45):
         drop(PEER, i)
     for i in range(25):
         signed(PEER, 500 + i, text=f"real {i}")
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("junk rejected without using the cap: 20 real delivered, rest announced",
           len(delivered(got)) == 20 and "45 message(s) rejected" in got and "5 more message(s)" in got, got[-300:])
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("next read delivers the other 5", len(delivered(got)) == 5, got[-200:])
     for f in os.listdir(inbox):
         os.remove(os.path.join(inbox, f))
@@ -132,20 +141,20 @@ try:
     odd = signed(PEER, 6, text="odd")
     odd["sig"] = "\u00e9" * 64  # non-ASCII signature must not crash the reader
     m.write_json(m.open_dir("inbox", PEER), f"{odd['id']}.json", odd)
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("only the genuine message passes (forged, altered, wrong inbox, too old, odd sig rejected)",
           [x["text"] for x in delivered(got)] == ["real"] and "5 message(s) rejected" in got, got)
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)  # replay of a delivered message
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("replayed message rejected", not delivered(got) and "1 message(s) rejected" in got, got)
     fresh = Fake(PEER, "agy-b")  # a restarted message server for the same conversation
     fresh.agy_pid = peer.agy_pid
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)
-    got = m.tool_read(fresh, {})
+    got = read(fresh, {})
     check("replay rejected after a message server restart", not delivered(got) and "1 message(s) rejected" in got, got)
     renamed = signed(PEER, 7, text="renamed")
     os.rename(os.path.join(inbox, f"{renamed['id']}.json"), os.path.join(inbox, "1700000001.000000-0000beef.json"))
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("signed message under another file name rejected", not delivered(got), got)
 
     # Large seen list (> 16 KB) still blocks replays; a damaged one fails closed without losing mail.
@@ -154,7 +163,7 @@ try:
     m.write_json(m.open_dir("inbox", PEER), f"{good['id']}.json", good)
     again = Fake(PEER, "agy-b")
     again.agy_pid = peer.agy_pid
-    got = m.tool_read(again, {})
+    got = read(again, {})
     check("replay rejected with a 1000-id seen list", big > 16384 and not delivered(got) and "rejected" in got,
           f"{big} {got}")
     seen_file = os.path.join(m.KEY_DIR, f"seen-{PEER}.json")
@@ -163,7 +172,7 @@ try:
         f.write("{broken")
     keep = signed(PEER, 9, text="kept")
     try:
-        m.tool_read(peer, {})
+        read(peer, {})
         failed_closed = False
     except SystemExit as e:
         failed_closed = "damaged" in str(e)
@@ -176,7 +185,7 @@ try:
     # Broadcast: one signed copy per other session, never to self, counted per session.
     me.sent = []
     r = m.tool_send(me, {"to": "all", "message": "hello all"})
-    got_peer = m.tool_read(peer, {})
+    got_peer = read(peer, {})
     check("send to all reaches the other session, not self",
           r.startswith("Sent to agy-b") and [x["text"] for x in delivered(got_peer)] == ["hello all"]
           and not os.listdir(os.path.join(m.ROOT, "inbox", ME)), r + got_peer)
@@ -210,7 +219,7 @@ try:
     # Two readers on one inbox (two message servers): every message read exactly once.
     msgs = [signed(PEER, 100 + i, text=str(i)) for i in range(30)]
     code = ("m.MAX_PER_WAKE = 100; import json; s = m.Session(); "
-            f"print(json.dumps([x['text'] for x in m.read_inbox(s, {PEER!r})[0]]))")
+            f"print(json.dumps([x['text'] for x in m.read_inbox(s, {PEER!r})[0]]), flush=True); m.time.sleep(1); m.confirm_read(s)")
     procs = [subprocess.Popen([sys.executable, "-I", "-c", PRELUDE + code], stdout=subprocess.PIPE, text=True)
              for _ in range(2)]
     texts = []
@@ -229,7 +238,7 @@ try:
     with open(os.path.join(inbox, "1700004000.000000-0000abcd.json"), "w") as f:
         f.write("[" * 16000)
     signed(PEER, 8, text="after junk")
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("reader skips a junk message and delivers the next", [x["text"] for x in delivered(got)] == ["after junk"]
           and "1 message(s) rejected" in got, got[-300:])
     # Planted non-files where the listener writes its heartbeat: moved aside, listener keeps working.
@@ -241,7 +250,7 @@ try:
     os.mkdir(os.path.join(m.ROOT, "agents", ME + ".listen"))
     p = child("m.wait()", conv=ME)
     check("planted heartbeat dir: listener still announces mail", "1 new message(s)" in p.stdout, p.stdout + p.stderr[-200:])
-    m.tool_read(me, {})
+    read(me, {})
     for f in os.listdir(os.path.join(m.ROOT, "agents")):
         if f.startswith(".junk-"):
             os.rmdir(os.path.join(m.ROOT, "agents", f)) if os.path.isdir(os.path.join(m.ROOT, "agents", f)) and not os.path.islink(os.path.join(m.ROOT, "agents", f)) else os.remove(os.path.join(m.ROOT, "agents", f))
@@ -249,7 +258,7 @@ try:
     # Inbox made read-only by a sandboxed command: permissions restored, message read, no wake loop.
     stuck = signed(PEER, 11, text="after chmod")
     os.chmod(inbox, 0o500)
-    got = m.tool_read(peer, {})
+    got = read(peer, {})
     check("read-only inbox repaired: message delivered", [x["text"] for x in delivered(got)] == ["after chmod"]
           and os.stat(inbox).st_mode & 0o777 == 0o700, got)
     check("message shows its age", '"sent": "just now"' in got, got)
@@ -402,6 +411,254 @@ try:
     ids = [json.loads(l)["id"] for l in p.stdout.splitlines()]
     check("MCP server survives malformed requests", ids == [1, 2, 3, 4] and p.returncode == 0,
           p.stdout + p.stderr[-300:])
+
+    # Hop limit: a chain of messages between agents ends unless the user types.
+    def transcript(conv, *steps):
+        folder = os.path.join(m.BRAIN, conv, ".system_generated", "logs")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "transcript.jsonl"), "w") as f:
+            for source, kind, at in steps:
+                stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+                f.write(json.dumps({"source": source, "type": kind, "created_at": stamp,
+                                    "content": '"type": "USER_INPUT"'}) + "\n")
+
+    USER, WAKE = ("USER_EXPLICIT", "USER_INPUT"), ("SYSTEM", "SYSTEM_MESSAGE")
+    A, B, C = (f"33333333-0000-0000-0000-00000000000{x}" for x in "abc")
+    sleepers = [subprocess.Popen(["sleep", "60"]) for _ in range(3)]
+    a, b, c = Fake(A, "hop-a"), Fake(B, "hop-b"), Fake(C, "hop-c")
+    for one, proc in zip((a, b, c), sleepers):
+        one.agy_pid = proc.pid
+        one.register()
+
+    def restart():
+        for one in (a, b, c):
+            one.clear_hops()
+            one.sent = []
+            read(one, {})
+            one.clear_hops()
+        shutil.rmtree(m.BRAIN, ignore_errors=True)
+
+    def send(src, dst, text="x"):
+        return m.tool_send(src, {"to": dst.name, "message": text})
+
+    def waiting_hops(conv):
+        folder = os.path.join(m.ROOT, "inbox", conv)
+        return [json.load(open(os.path.join(folder, f)))["hops"] for f in sorted(os.listdir(folder))]
+
+    def chain(*ring):
+        """Pass a message round the ring until it is refused; returns hop counts, last answers."""
+        counts, i = [], 0
+        while i < 30:
+            src, dst = ring[i % len(ring)], ring[(i + 1) % len(ring)]
+            out = send(src, dst)
+            if out.startswith("Error"):
+                return counts, out, last
+            counts += waiting_hops(dst._conv)
+            last = read(dst, {})
+            i += 1
+        return counts, "never refused", last
+
+    counts, refused, last = chain(a, b)
+    check("ping-pong: hops count up to 12, the 13th message is refused",
+          counts == list(range(1, 13)) and refused.startswith("Error: hop limit"), f"{counts} {refused}")
+    check("the 12th message says not to answer", "don't answer" in last and "Answer with send_message" not in last, last)
+    transcript(A, USER + (time.time() - 60,), WAKE + (time.time() + 5,), ("SYSTEM", "USER_INPUT", time.time() + 5))
+    check("a listener wake or an older user input doesn't reset it", send(a, b).startswith("Error: hop limit"))
+    check("to all: refused as a whole at the limit", m.tool_send(a, {"to": "all", "message": "x"}).startswith("Error: hop")
+          and not waiting_hops(B) and not waiting_hops(C))
+    transcript(A, USER + (time.time() + 5,), WAKE + (time.time() + 6,))
+    check("a new user input resets it", send(a, b).startswith("Sent") and waiting_hops(B) == [1])
+    restart()
+    counts, refused, _ = chain(a, b, c)
+    check("three sessions in a ring stop too", counts == list(range(1, 13)) and "hop limit" in refused, f"{counts}")
+    restart()
+    chain(a, b)
+    read(b, {})
+    c_out = send(c, a)
+    read(a, {})
+    check("an ended chain doesn't block answering a new request", c_out.startswith("Sent")
+          and send(a, c).startswith("Sent") and waiting_hops(C) == [2])
+    check("... but the ended chain stays ended", send(a, b).startswith("Error: hop limit"))
+    a.hops = {k: (h, t, read - m.HOP_TTL - 1) for k, (h, t, read) in a.hops.items()}
+    check("hop counts expire after an hour, also for a third session", send(a, b).startswith("Sent")
+          and send(a, c).startswith("Sent") and waiting_hops(B)[-1:] + waiting_hops(C)[-1:] == [1, 1])
+    restart()
+    signed(A, 720, from_conv=B, **{"from": "hop-b"}, hops=m.MAX_HOPS)
+    signed(A, 721, from_conv=C, **{"from": "hop-c"}, hops=1)
+    got = read(a, {})
+    check("one read, two senders: only the ended chain is refused", "reached with hop-b (" in got
+          and "send_message to hop-c if" in got and send(a, b).startswith("Error: hop") and send(a, c).startswith("Sent")
+          and waiting_hops(C) == [2], got)
+    restart()
+    signed(A, 722, from_conv=B, hops=m.MAX_HOPS, time=time.time() - 30)
+    transcript(A, USER + (time.time() - 10,))
+    got = read(a, {})
+    check("user typed while the 12th message was waiting: it may be answered", "don't answer" not in got
+          and send(a, b).startswith("Sent") and waiting_hops(B) == [1], got)
+    restart()
+    laps, out = 0, ""
+    while laps < 12 and not out.startswith("Error"):  # ring a -> b -> c -> a; a also reads an unrelated message each lap
+        for src, dst in ((a, b), (b, c), (c, a)):
+            out = send(src, dst)
+            if out.startswith("Error"):
+                break
+            read(dst, {})
+        signed(A, 730 + laps, from_conv=PEER, hops=1)
+        read(a, {})
+        laps += 1
+    check("an unrelated message in between doesn't restart a ring", "hop limit" in out and laps <= 5, f"{laps} {out}")
+    restart()
+    a.sent = [(time.time(), "other")] * 60
+    check("60 messages in total per 10 min", send(a, b).startswith("Error: send limit"))
+    restart()
+    chain(a, b)
+    a._conv = "33333333-0000-0000-0000-0000000000aa"
+    check("/new starts without hop counts", send(a, b).startswith("Sent"))
+    a._conv = A
+    a.register()
+    restart()
+    log = os.path.join(m.BRAIN, A, ".system_generated", "logs", "transcript.jsonl")
+    before = m.last_user_input(A)
+    transcript(A, USER + (time.time(),))
+    with open(log, "a") as f:
+        f.write('{"type": "USER_INPUT"\n{"type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": 5}\n["USER_INPUT"]\n')
+    damaged = m.last_user_input(A)
+    os.rename(log, log + ".real")
+    os.symlink(log + ".real", log)
+    check("transcript: missing or a link = no reset, damaged lines skipped",
+          before == 0 and damaged > 0 and m.last_user_input(A) == 0)
+    old_tail, m.TRANSCRIPT_TAIL = m.TRANSCRIPT_TAIL, 500
+    os.remove(log)
+    transcript(A, *[WAKE + (time.time(),)] * 50, USER + (time.time(),))
+    in_tail = m.last_user_input(A)
+    transcript(A, USER + (time.time(),), *[WAKE + (time.time(),)] * 50)
+    check("transcript: only the end of a long file is read", in_tail > 0 and m.last_user_input(A) == 0)
+    m.TRANSCRIPT_TAIL = old_tail
+    restart()
+    for n, hops in enumerate((None, 0, -1, True, "1", 1.0)):
+        signed(A, 700 + n, from_conv=B, hops=hops)
+    low = signed(A, 710, from_conv=B, hops=m.MAX_HOPS)
+    low["hops"] = 1  # lowered after signing
+    m.write_json(m.open_dir("inbox", A), f"{low['id']}.json", low)
+    got = read(a, {})
+    check("missing, odd or altered hop counts are rejected", not delivered(got) and "7 message(s) rejected" in got, got)
+    check("16,000 control characters arrive intact", send(a, b, "\x01" * 16000).startswith("Sent")
+          and delivered(read(b, {}))[0]["text"] == "\x01" * 16000)
+    for _ in range(5):
+        send(a, b, "y" * 15000)
+    reads = [read(b, {}) for _ in range(2)]
+    check("one read stops after 32,000 bytes, the next continues", [len(delivered(x)) for x in reads] == [3, 2]
+          and "2 more message(s)" in reads[0], [len(delivered(x)) for x in reads])
+
+    # Times in the transcript that would switch the limit off, or be misread.
+    def typed_at(*stamps):
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "w") as f:
+            for stamp in stamps:
+                f.write(json.dumps({"source": USER[0], "type": USER[1], "created_at": stamp}) + "\n")
+        return m.last_user_input(A)
+
+    check("transcript: a future input is skipped for the one before it",
+          typed_at("2026-01-02T03:04:05Z", "2099-01-01T00:00:00Z") == 1767323045)
+    check("transcript: only UTC times count, with or without fractions", typed_at("2026-01-02T03:04:05+05:00") == 0
+          and typed_at("2026-01-02T03:04:05.123Z") == 1767323045)
+    os.remove(log)
+    os.mkdir(log)
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(20):
+        m.last_user_input(A)
+    check("transcript: a folder in its place leaks no file handles", len(os.listdir("/proc/self/fd")) == before)
+    restart()
+
+    # Messages are deleted only after the answer is out.
+    a_inbox = os.path.join(m.ROOT, "inbox", A)
+
+    def server(conv, pid, calls, env="", kill=False):
+        """A real message server (mcp mode) for conv; returns its answers' texts."""
+        code = (f"m.Session.conversation = lambda self: {conv!r}; m.os.getppid = lambda: {pid}; {env}"
+                + ("m.confirm_read = lambda *a, **k: m.os.kill(m.os.getpid(), 9) if a[0].unconfirmed else None; " if kill else "")
+                + "m.serve_mcp()")
+        reqs = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                   "params": {"name": "read_messages", "arguments": {}}}) + "\n" for i in range(calls))
+        out = child(code, stdin=reqs).stdout
+        return [json.loads(x)["result"]["content"][0]["text"] for x in out.splitlines()]
+
+    for i in range(3):
+        signed(A, 800 + i, from_conv=B, text=f"keep {i}")
+    first = server(A, a.agy_pid, 1, kill=True)
+    again = server(A, a.agy_pid, 2)
+    want = [f"keep {i}" for i in range(3)]
+    check("server killed before it confirmed: messages delivered again, then once only",
+          [x["text"] for x in delivered(first[0])] == want and [x["text"] for x in delivered(again[0])] == want
+          and again[1].startswith("No messages.") and not os.listdir(a_inbox), f"{first} {again}")
+    signed(A, 810, from_conv=B, text="answer failed")
+    real, m.read_answer = m.read_answer, lambda *x: 1 / 0
+    try:
+        read(a, {})
+    except ZeroDivisionError:
+        pass
+    m.read_answer = real
+    check("an answer that failed doesn't use up its messages", len(delivered(read(a, {}))) == 1)
+
+    signed(A, 811, from_conv=B, text="disk full")
+    full = server(A, a.agy_pid, 2, env="import resource; resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)); m.Session.register = lambda s: s.conversation(); ")
+    check("list of delivered messages can't be saved: delivered once, inbox empty, no leftover file",
+          len(delivered(full[0])) == 1 and full[1].startswith("No messages.") and not os.listdir(a_inbox)
+          and not [f for f in os.listdir(m.KEY_DIR) if f.endswith(".tmp")], full)
+    os.mkdir(os.path.join(a_inbox, "1700005000.000000-0000abcd.json"))
+    os.mkdir(os.path.join(a_inbox, "1700005000.000000-0000abcd.json", "x"))
+    got = read(a, {})
+    check("a planted folder is moved aside, not announced again", "1 message(s) rejected" in got and not m.waiting(A), got)
+
+    signed(A, 812, from_conv=B, text="clock moved back", time=time.time() + 7200)
+    got = read(a, {})
+    check("signed message from the future (clock moved back) is delivered", len(delivered(got)) == 1, got)
+    os.remove(os.path.join(m.KEY_DIR, "key"))
+    r = send(b, a, "new key")
+    signed(A, 813, from_conv=B, text="from a new session")
+    got = read(a, {})
+    check("deleted signing key: running sessions agree on the new one", r.startswith("Sent")
+          and [x["text"] for x in delivered(got)] == ["new key", "from a new session"], r + got)
+    for i in range(6):
+        signed(A, 820 + i, from_conv=B, text="\x01" * 5000)
+    got = read(a, {})
+    check("escaped characters count towards the size of a read", len(delivered(got)) == 2 and "4 more" in got, len(got))
+    read(a, {})
+    restart()
+
+    # Inbox replaced while the listener waits: it follows.
+    p = subprocess.Popen([sys.executable, "-I", "-c", PRELUDE + "m.wait()"], stdout=subprocess.PIPE, text=True,
+                         env=dict(os.environ, ANTIGRAVITY_CONVERSATION_ID=A))
+    time.sleep(1.5)
+    os.rename(a_inbox, a_inbox + ".moved")
+    signed(A, 830, from_conv=B)
+    try:
+        out = p.communicate(timeout=6)[0]
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out = p.communicate()[0]
+    check("inbox replaced while listening: new message still announced", "1 new message(s)" in out, out)
+
+    for proc in sleepers:
+        proc.kill()
+        proc.wait()
+
+    # Leftovers of old conversations.
+    GONE, sess = "44444444-0000-0000-0000-000000000001", os.path.join(m.KEY_DIR, "sessions")
+    stale = [os.path.join(sess, GONE + ".nag"), os.path.join(sess, GONE + ".mail"), os.path.join(sess, GONE + ".read"),
+             os.path.join(m.KEY_DIR, f"seen-{GONE}.json")]
+    keep = [os.path.join(sess, PEER + ".nag"), os.path.join(sess, "notes.nag"), os.path.join(m.KEY_DIR, "seen-x.json"),
+            os.path.join(m.KEY_DIR, "key"), os.path.join(sess, GONE[:-1] + "2.nag")]
+    m.write_record(PEER, "agy-b", os.getppid())
+    for f in stale + keep:
+        with open(f, "a"):
+            pass
+        if f != keep[-1]:  # the last one is recent
+            os.utime(f, (time.time() - 90000,) * 2)
+    p = child("import time; m.Session.conversation = lambda self: None; "
+              "m.threading.Thread(target=m.keep_registered, args=(m.Session(),), daemon=True).start(); time.sleep(1)")
+    check("server start: old reminder files and seen lists deleted, others kept",
+          not any(map(os.path.exists, stale)) and all(map(os.path.exists, keep)))
 
     # Dead agy process: entry and inbox pruned.
     DEAD = "11111111-0000-0000-0000-0000000000dd"

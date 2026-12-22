@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.2 (unreleased)
+From feedback on the launch post, and offline worst-case tests on a second computer:
+- **Hop limit: agent loops now end.** Each message carries a signed hop count. After 12 messages between agents without
+  you typing, the next one is refused and the agent is told to report to you. Typing in a session resets its count.
+  The docs said the send limits stop loops; they only slow them.
+- Higher limits: 30 messages per receiver and 60 in total per 10 min (was 10 / 20), 16,000 bytes per message (was
+  4,000). One read takes no further message after 32,000 bytes.
+- **Format change**: messages have a new signed field `hops`; messages from older versions are rejected. Restart all agy
+  sessions after the upgrade.
+- **Fixed: messages could be lost if a session was killed while reading them**, or if the list of delivered messages couldn't
+  be saved. They are now deleted only after the agent got them; in the worst case they arrive twice.
+- Fixed: a listener whose message folder was replaced stayed deaf but was shown as listening.
+- Fixed: after the clock moved back, waiting messages were rejected as forged.
+- Fixed: with the signing key deleted, running sessions said "Sent" but newer ones rejected the messages.
+- Fixed: one read could return over 300 KB if the messages were full of control characters.
+- Fixed: a message made mostly of control characters was accepted by `send_message` but rejected by the receiver.
+- Reminder files and expired seen lists of old conversations are deleted.
+- Tests run on GitHub for every pull request; new [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## 0.7.1 (2026-12-21)
 From a longer test on a second computer with Claude Sonnet 5.5 and Gemini sessions:
 - **Fixed: a busy Claude session could leave a message unread.** agy may attach the listener's line to another

@@ -84,8 +84,13 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Limits
 
 - A session is reachable only after its first prompt (agy creates the conversation then).
-- Messages: up to 4,000 bytes; send file paths, not files. Per session: 10 messages to one session and 20 in
-  total per 10 minutes (`all` counts once per receiver); up to 20 messages per read.
+- **Loops end after 12 messages** between agents without you typing in one of the sessions: the agent is told to stop
+  and report to you. Typing in a session resets the count there ([details](docs/ARCHITECTURE.md#security-model)).
+- Messages: up to 16,000 bytes; send file paths, not files. Per session: 30 messages to one session and 60 in
+  total per 10 minutes (`all` counts once per receiver); up to 20 messages per read, fewer if they are long.
+- A message is deleted only after the agent got it. If a session is killed at that very moment, it can get the same
+  messages twice.
+- A message that arrives while a session has no listener running waits until that session's next turn (at most 24 h).
 - Senders are verified with a key agy's sandbox can't see. Where agy's sandbox is unavailable or not used (some Ubuntu
   setups), any agent command that runs can read that key and fake a sender: signatures don't protect you there.
   Programs you run outside agy can always read it ([security model](docs/ARCHITECTURE.md#security-model)).
@@ -98,7 +103,7 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 55 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # 75 offline checks; no agy needed, private temporary folder
 ```
 
 Live test results up to 0.6.0, with 2–5 agy sessions: [docs/research/07](docs/research/07-signed-messages.md).

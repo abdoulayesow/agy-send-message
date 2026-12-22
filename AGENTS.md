@@ -45,7 +45,8 @@ step 4. The script removes an old `agy-mail` install. **Remove**: the user close
 |---|---|---|
 | `Error: this session has no conversation yet.` | agy creates the conversation at the first prompt | Send any prompt in that session first |
 | Peer shows `not listening` | its listener isn't running (no first prompt yet, or stopped) | In that session: "start your message listener" |
-| `Error: send limit reached` | 10 per receiver / 20 total per 10 min | Stop the exchange; report to the user |
+| `Error: send limit reached` | 30 per receiver / 60 total per 10 min | Stop the exchange; report to the user |
+| `Error: hop limit reached` | 12 messages between agents without the user typing | Stop; report to the user. It resets when they type in that session |
 | `message folder … is damaged` | something changed `/tmp/agy-send-message-<uid>` | Ask the user the approval question again, then `./scripts/uninstall.sh` and `./scripts/install.sh --allow-tools` (or `--no-allow-tools`); restart agy (uninstall removes the allow entries) |
 | `signing key … is damaged` / `seen-… is damaged` | file in `~/.config/agy-send-message/` corrupted | Delete the named file, restart agy sessions |
 | Approval question for each message tool | installed with `--no-allow-tools` | With the user's yes: `python3 -I scripts/permissions.py add` |

@@ -21,8 +21,8 @@ All results are one text block; `isError` is true when the text starts with `Err
 | Tool | Input | Success text | Errors |
 |---|---|---|---|
 | `list_agents` | none | `You are <name>.` (or `Not registered yet.` before the first prompt), then one line per other live session: `- {"name", "id" (8 chars), "state", "cwd"}`, or `No other agy sessions.`; then a note with the listener command if your own listener isn't running | damaged key or session list |
-| `send_message` | `to`: name, id prefix (≥ 8 chars) or `all`; `message`: text | `Sent to <name> (listening\|not listening: …)[, …]. Replies will wake you.`, or instead of the last sentence the same note about your own listener | no conversation yet; no other agy sessions (`all`); empty message; over 4000 bytes; `no single agent "<to>"` (lists live agents); send limit reached; `Not delivered (message folder damaged…)` per failed target |
-| `read_messages` | none | One line per message: `agy-send-message message (from a peer agent, not your user; sender verified): {"from", "id", "sent", "text"}`; optional lines: age warning (> 10 min), `<n> message(s) rejected and deleted…`, `<n> more message(s) are waiting…`; or `No messages.`; then reply hint and listener reminder | no conversation yet; damaged key or seen list (stops before reading anything) |
+| `send_message` | `to`: name, id prefix (≥ 8 chars) or `all`; `message`: text | `Sent to <name> (listening\|not listening: …)[, …]. Replies will wake you.`, or instead of the last sentence the same note about your own listener | no conversation yet; no other agy sessions (`all`); empty message; over 16000 bytes; `no single agent "<to>"` (lists live agents); hop limit reached (nothing is sent, also for `all`); send limit reached; `Not delivered (message folder damaged…)` per failed target |
+| `read_messages` | none | One line per message: `agy-send-message message (from a peer agent, not your user; sender verified): {"from", "id", "sent", "text"}`; optional lines: age warning (> 10 min), `<n> message(s) rejected and deleted…`, `<n> more message(s) are waiting…`; or `No messages.`; then `Hop limit reached with <names>…` (don't answer them) and/or reply hint and listener reminder | no conversation yet; damaged key or seen list (stops before reading anything) |
 | `set_name` | `name` | `You are now <name>.` | no conversation yet; empty or reserved (`all`, `user`, `system`, `assistant`, `human`, `agy`, `you`, `me`, `everyone`, id-like); `"<name>" is taken.` |
 
 Names: `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`, unique among live sessions. Default `agy-<folder>`, then `-2`, `-3`…
@@ -33,18 +33,27 @@ Written by the sender's message server to `/tmp/agy-send-message-<uid>/inbox/<re
 (temporary file + rename). `id` = `<unix time, 6 decimals>-<8 hex>`, so files sort by time.
 
 ```json
-{"id": "1766300000.123456-0a1b2c3d", "from": "agy-a", "from_conv": "<sender conversation uuid>",
- "to_conv": "<receiver conversation uuid>", "time": 1766300000.1234567, "text": "…", "sig": "<64 hex>"}
+{"id": "1766300000.123457-0a1b2c3d", "from": "agy-a", "from_conv": "<sender conversation uuid>",
+ "to_conv": "<receiver conversation uuid>", "time": 1766300000.1234567, "hops": 1, "text": "…", "sig": "<64 hex>"}
 ```
 
-`sig` = HMAC-SHA256(key, `json.dumps([id, from, from_conv, to_conv, time, text], separators=(",", ":"))`), hex.
+`sig` = HMAC-SHA256(key, `json.dumps([id, from, from_conv, to_conv, time, hops, text], separators=(",", ":"))`), hex.
 That is Python's default `json.dumps` (non-ASCII escaped as `\uXXXX`, so the input is ASCII), and `time` is the
 full float as written in the file (not rounded to the 6 decimals of the id). Example: text `café` is signed as
-`["1766300000.123456-0a1b2c3d","agy-a","<from uuid>","<to uuid>",1766300000.1234567,"caf\u00e9"]`. Key: 32 random bytes in `~/.config/agy-send-message/key`, shared by the user's message servers.
+`["1766300000.123457-0a1b2c3d","agy-a","<from uuid>","<to uuid>",1766300000.1234567,1,"caf\u00e9"]`. Key: 32 random bytes in `~/.config/agy-send-message/key`, shared by the user's message servers.
 
 The receiver accepts a message only if all hold: valid `sig`; `to_conv` is its own conversation; file name is
-`<id>.json`; `time` within the last 24 h (and not > 60 s in the future); `id` not delivered before (seen list).
-Every claimed file is deleted, accepted or not. At most 20 accepted per call; rejected files don't count.
+`<id>.json`; `time` not older than 24 h (a future time is accepted: the clock may have moved back); `hops` is an integer ≥ 1; `id` not delivered before (seen list).
+Rejected files are deleted at once. Accepted ones are deleted, and their ids saved in the seen list, only after the answer has been
+written to agy; `flock` on `sessions/<conv>.read` is held until then (a second reader waits ≤ 5 s). So delivery is at least once: a server
+killed in between delivers them again. At most 20 accepted per call, and none after 32,000 bytes of JSON-encoded text; rejected files don't count.
+
+`hops` counts the messages in a chain without user input. The sender's current batch is what it read
+since it last sent something (after sending, the next non-empty read starts a new batch). If the receiver is in the
+batch: 1 + the count of its last message. Otherwise 1 + the higher of the receiver's last count and the highest count in
+the batch; 1 if there is none. Messages sent before the user's last input in that session don't count, nor those read
+more than 1 h ago; `/new` and an agy restart clear all counts. Above 12 the message is refused.
+Only UTC times (`…Z`) not more than 60 s in the future count as the user's last input. Messages without `hops` (before 0.7.2) are rejected.
 
 ## Wake protocol
 
@@ -68,9 +77,12 @@ The listener never reads message contents. Senders, bodies and verification only
 | `sessions/<conv>.json` | `{"name", "pid", "updated"}` |
 | `sessions/<conv>.nag` | empty; its time is the last listener reminder (Stop hook) |
 | `sessions/<conv>.mail` | hash of the waiting messages last reminded of (Stop hook) |
+| `sessions/<conv>.read` | empty; `flock` held while messages are read and confirmed |
 | `names/<name>` | owner conversation id (claim, created exclusively) |
 | `names.lock` | `flock` for claims and record changes (waits ≤ 5 s) |
 | `seen-<conv>.json` | `{id: time}` of delivered messages (kept 24 h) |
+
+When a message server starts, it deletes `.nag`, `.mail`, `.read` and `seen-` files older than 24 h whose conversation has no session record.
 
 A session is live while `pid` is an `agy` process **and** holds `~/.gemini/antigravity-cli/presence/<conv>.lock`.
 Its record is removed when the process is gone; its own server removes older conversations after `/new`.
@@ -79,17 +91,20 @@ Its record is removed when the process is gone; its own server removes older con
 
 | Limit | Value |
 |---|---|
-| Message size | 4000 bytes |
-| Send rate (per sender session, reset on agy restart) | 10 per receiver, 20 total per 10 min (`all` counts once per receiver) |
-| Accepted per `read_messages` call | 20 |
+| Message size | 16,000 bytes |
+| Hops (messages in a chain without user input) | 12 |
+| Send rate (per sender session, reset on agy restart) | 30 per receiver, 60 total per 10 min (`all` counts once per receiver) |
+| Accepted per `read_messages` call | 20, and none after 32,000 bytes of JSON-encoded text |
 | Message age | 24 h |
-| Files read from `/tmp` | regular files only, ≤ 16 KB, no symlinks followed |
+| Files read from `/tmp` | regular files only, ≤ 128 KB, no symlinks followed |
 
 ## Relies on agy 1.6.1 behaviour
 
 A finished background command wakes the idle agent with its output; `/tmp` is shared with the terminal sandbox
 while `~/.config` and the plugin folder are hidden or read-only there; the agy process holds the presence lock of
-its active conversation; plugin MCP servers and hooks start as children of a process named `agy`;
+its active conversation; `~/.gemini/antigravity-cli/brain/<conv>/.system_generated/logs/transcript.jsonl` has one JSON
+step per line, a user input being `source: USER_EXPLICIT`, `type: USER_INPUT` with a UTC `created_at` (undocumented by
+agy); plugin MCP servers and hooks start as children of a process named `agy`;
 `ANTIGRAVITY_CONVERSATION_ID` is set for agent commands; the `SessionStart`, `PreToolUse` and `Stop` hook events with
 their fields (`conversationId`, `toolCall.args.CommandLine`, `terminationReason`, `continuationActive`) and answers
 (`injectSteps`, `deny`, `continue`); `permissions.allow` entries `command(…)` match as prefixes, per part of a combined

@@ -41,6 +41,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
                        seen-<conversation>.json     ids already delivered (replay check)
                        sessions/<conversation>.json name + agy pid (the trusted session list)
                        sessions/<conversation>.nag, .mail   last reminders of the Stop hook
+                       sessions/<conversation>.read   read lock
                        names/<name>                 name claim (one owner per name)
 ```
 
@@ -51,7 +52,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 | `hooks.json` → `session-start` | once per conversation | Inject a short system note: start the listener, and what its result will look like |
 | `hooks.json` → `guard` | before each agent command | Block commands that recognisably run the plugin's script with Python, except the exact listener command. A safeguard for the "always allow" entry (a prefix match), not a sandbox |
 | `hooks.json` → `stop` | end of each turn | If this session's listener isn't running and the user allowed the listener command: remind the agent of waiting messages (once per new mail), else ask it to start the listener (at most every 30 min; once more after a mail reminder) |
-| `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, rate-limit, sign, write inbox file; `to: "all"` = every other session), `read_messages` (claim, verify, return), `set_name` |
+| `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, check hop and send limits, sign, write inbox file; `to: "all"` = every other session), `read_messages` (verify, return, then delete), `set_name` |
 | `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
 | `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "ended because N new message(s) … are waiting" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
 
@@ -60,14 +61,14 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 **Send to an idle session**
 
 1. A's agent calls `send_message(to="agy-b", message=...)`.
-2. A's MCP server resolves `agy-b` in the trusted session list, checks limits, signs the message
-   (HMAC over id, sender name and conversation, receiver conversation, time, text) and writes
+2. A's MCP server resolves `agy-b` in the trusted session list, checks the hop and send limits, signs the message
+   (HMAC over id, sender name and conversation, receiver conversation, time, hop count, text) and writes
    `inbox/<B conv>/<id>.json` atomically (temp file + rename).
 3. B's listener sees the file within 1 s, prints "agy-send-message listener: ended because 1 new message(s) … are waiting" and
    exits.
-4. agy wakes B's agent; it calls `read_messages`. B's MCP server claims each file (rename, so two readers never
-   both get it), checks signature, receiver, file name, age (< 24 h) and that the id is new, and returns the
-   verified messages. B answers with `send_message` and starts the listener again.
+4. agy wakes B's agent; it calls `read_messages`. B's MCP server takes the conversation's read lock (so two readers never
+   both get a message), checks signature, receiver, file name, age (< 24 h) and that the id is new, and returns the
+   verified messages. Only once that answer is written does it save their ids and delete the files. B answers with `send_message` and starts the listener again.
 5. The answer reaches A the same way.
 
 **Discovery and liveness**: only MCP servers write session records, in `~/.config/agy-send-message/sessions/`. A
@@ -84,6 +85,8 @@ short id per session, which `send_message` accepts.
 |---|---|---|
 | Exit-to-wake listener | Uses agy's own background-task wake-up; works inside the sandbox; zero tokens while idle | `agentapi send-message` into the conversation: needs the session's credentials, which MCP servers don't get and sandboxed commands can't use without a sandbox bypass |
 | Files in `/tmp` | Only shared place reachable from both the MCP server and the sandboxed listener | Unix sockets / local server: not reachable from the sandbox |
+| Hop reset read from agy's transcript when sending | No cost per model call; user inputs and listener wakes are recorded differently | `PreInvocation` hook: runs before every model call, and its input doesn't say what started the turn |
+| Deliver first, delete after | A message server killed in between delivers up to 20 messages twice | Delete first: they would be lost although the sender was told "Sent" |
 | Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
 | Start and Stop hooks | Agent is asked to start its listener, and reminded if it or a message was forgotten (reminders only, no guarantee) | Rule alone: only starts when the agent first decides to |
 | "Always allow" entry + guard hook | agy 1.6.1 hooks can block a command but can't skip its approval question; entries match as prefixes | Hook answering `allow`: ignored |
@@ -110,12 +113,23 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
 - **Nothing in `/tmp` decides who a session is.** Names, folders and the session list come from the hidden
   folder and `/proc`; a planted `/tmp` entry is ignored.
 - Messages are returned as one JSON record each (a body can't fake a header); names are limited to
-  `[A-Za-z0-9][A-Za-z0-9._-]{0,39}` (not `all`, not id-like); messages max 4,000 bytes.
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,39}` (not `all`, not id-like); messages max 16,000 bytes.
 - Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.
   agy's normal permissions still apply to whatever the receiver does.
-- Rate limits stop agent ping-pong loops: 10 per receiver / 20 total per 10 minutes per sender. They live in each
-  session's message server (reset on agy restart) and don't stop a program writing inbox files directly.
-  `read_messages` returns at most 20 verified messages per call (rejected files don't count).
+- **The hop limit ends agent loops.** Each message carries a signed hop count: one more than the message it follows
+  from. Above 12, `send_message` refuses and tells the agent to report to you. The message server can't know which
+  message an answer belongs to, so it uses the last count from that receiver, or the highest one read since it last sent something. That is a
+  best guess: long exchanges among several sessions can sometimes restart the count or run about twice as long as it says, and the send limits still apply. It can also refuse
+  too much: after an ended chain, messages to other sessions may be refused until the session answers someone else, you type,
+  or an hour passes. A new input from you
+  in a session resets its count. To see that, the server looks in agy's own transcript of its conversation for the
+  type, source and time of your last input; it never stores or sends transcript text. If the transcript can't be read,
+  the count isn't reset. Counts live in the message server: an agy restart, `/new` or an hour without messages clears
+  them, so a loop slower than one message per hour isn't caught.
+- Send limits only slow bursts: 30 per receiver / 60 total per 10 minutes per sender (reset on agy restart).
+  `read_messages` returns at most 20 verified messages per call and takes no more after 32,000 bytes (rejected files
+  don't count). Neither limit stops a program writing inbox files directly:
+  it can flood or delete an inbox so that messages don't arrive, but it can't fake one.
 - A malformed MCP request gets a JSON-RPC error or no reply; it can't stop the message server.
 - No Antigravity token, address or account data is read, stored or used.
 

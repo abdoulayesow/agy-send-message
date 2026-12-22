@@ -25,23 +25,28 @@ Every file operation goes through directory fds opened with O_NOFOLLOW, only tou
 form, and never follows links.
 No Antigravity tokens are read, stored or used.
 """
-import contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
+import calendar, contextlib, fcntl, hashlib, hmac, json, os, re, secrets, stat, sys, threading, time, uuid
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 ROOT = f"/tmp/agy-send-message-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
+BRAIN = os.path.expanduser("~/.gemini/antigravity-cli/brain")
 CONV_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 MSG_RE = re.compile(r"^\d{10}\.\d{6}-[0-9a-f]{8}\.json\Z")
 RESERVED = {"all", "user", "system", "assistant", "human", "agy", "you", "me", "everyone"}
 ID_LIKE = re.compile(r"^[0-9a-f-]{8,}\Z")  # names must not look like (a prefix of) a session id
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\Z")
-MAX_BYTES = 4000          # per message
-MAX_FILE = 16384          # largest JSON file we will read
+MAX_BYTES = 16000         # per message
+MAX_FILE = 131072         # largest JSON file we will read (JSON can make a message 6x longer)
+MAX_READ_BYTES = 32000    # a read_messages call takes no further message once it has this much text (as JSON)
 MAX_SEEN_FILE = 4 << 20   # seen-id list (trusted folder): ~90,000 ids
-PAIR_LIMIT = 10           # messages to one agent per WINDOW
-TOTAL_LIMIT = 20          # messages to all agents per WINDOW
+PAIR_LIMIT = 30           # messages to one agent per WINDOW
+TOTAL_LIMIT = 60          # messages to all agents per WINDOW
 WINDOW = 600              # seconds
+MAX_HOPS = 12             # messages between agents in one chain without the user typing: ends loops
+HOP_TTL = 3600            # received hop counts are forgotten after this long
+TRANSCRIPT_TAIL = 4 << 20 # how much of agy's transcript is searched for the user's last input
 LISTEN_FRESH = 15         # heartbeat age that still counts as "listening"
 MAX_SCAN = 200           # files looked at per read_messages call
 MAX_PER_WAKE = 20         # messages printed per wake; the rest wait for the next run
@@ -91,9 +96,13 @@ def open_dir(*parts):
 def write_json(dfd, name, data):
     tmp = f".{uuid.uuid4().hex}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    except BaseException:  # e.g. disk full
+        remove(dfd, tmp)
+        raise
 
 
 def read_json(dfd, name, limit=MAX_FILE):
@@ -122,14 +131,18 @@ def remove(dfd, name):
         pass
 
 
+def set_aside(dfd, name):
+    try:
+        os.rename(name, f".junk-{uuid.uuid4().hex[:8]}", src_dir_fd=dfd, dst_dir_fd=dfd)
+    except OSError:
+        pass
+
+
 def touch(dfd, name):
     try:
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
     except OSError:  # something planted there (dir, FIFO, link): move it aside, skip this heartbeat
-        try:
-            os.rename(name, f".junk-{uuid.uuid4().hex[:8]}", src_dir_fd=dfd, dst_dir_fd=dfd)
-        except OSError:
-            pass
+        set_aside(dfd, name)
         return
     try:
         if stat.S_ISREG(os.fstat(fd).st_mode):
@@ -222,7 +235,7 @@ def load_key():
 
 
 def signature(key, msg):
-    fields = [msg.get(k) for k in ("id", "from", "from_conv", "to_conv", "time", "text")]
+    fields = [msg.get(k) for k in ("id", "from", "from_conv", "to_conv", "time", "hops", "text")]
     return hmac.new(key, json.dumps(fields, separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
 
 
@@ -239,6 +252,36 @@ def pid_alive(pid):
         return False
 
 
+def last_user_input(conv):
+    """Time (whole seconds) of the user's last input in agy's transcript. A listener wake is recorded as a SYSTEM step,
+    so it doesn't count. Only each step's source, type and time are used. If it can't be read: 0 (hop counts are kept).
+    Times that aren't UTC or lie in the future (the clock moved back) are skipped: they would switch the limit off."""
+    try:
+        fd = os.open(f"{BRAIN}/{conv}/.system_generated/logs/transcript.jsonl",
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):  # checked before fdopen, which would leak the fd of a folder
+            os.close(fd)
+            return 0
+        with os.fdopen(fd, "rb") as f:
+            f.seek(max(0, st.st_size - TRANSCRIPT_TAIL))
+            lines = f.read(TRANSCRIPT_TAIL).split(b"\n")
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        if b"USER_INPUT" not in line:
+            continue
+        try:
+            step = json.loads(line)
+            if step["type"] == "USER_INPUT" and step["source"] == "USER_EXPLICIT":
+                at = calendar.timegm(time.strptime(re.sub(r"\.\d+Z\Z", "Z", step["created_at"]), "%Y-%m-%dT%H:%M:%SZ"))
+                if at <= time.time() + 60:
+                    return at
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue  # cut-off or unexpected line
+    return 0
+
+
 # ---------------------------------------------------------------- MCP server (outside the sandbox)
 
 class Session:
@@ -249,13 +292,41 @@ class Session:
         self.name = None
         self.sent = []  # (time, target conv)
         self.seen = {}  # message id -> time, for replay checks
-        self.key = None
+        self.unconfirmed = None  # messages read but not yet confirmed: (conv, inbox fd, lock fd, messages)
         self.conv = None
         self.lock = threading.RLock()
+        self.clear_hops()
+
+    def clear_hops(self, conv=None):
+        self.hop_conv = conv  # conversation these counts belong to
+        self.hops = {}        # sender conv -> (hop count, time sent, time read) of its last message
+        self.batch = set()    # senders read since this session last sent something (plus the read before that)
+        self.answered = False # sent something since the last read that returned messages
+
+    def received(self, conv, msgs):
+        """Remember the hop counts of messages just handed to the agent."""
+        if self.hop_conv != conv:
+            self.clear_hops(conv)
+        if msgs:
+            if self.answered:  # else keep the earlier senders: the next message may follow from any of them
+                self.batch, self.answered = set(), False
+            now = time.time()
+            for msg in msgs:  # in time order: each sender's last message counts
+                self.hops[msg["from_conv"]] = (msg["hops"], msg["time"], now)
+                self.batch.add(msg["from_conv"])
+
+    def next_hops(self, conv, targets):
+        """Hop count for a message to each target: one more than the message it (probably) follows from. Messages sent
+        before the user's last input here, or read over HOP_TTL ago, no longer count."""
+        if self.hop_conv != conv:
+            self.clear_hops(conv)
+        now, typed = time.time(), last_user_input(conv) if self.hops else 0
+        count = {c: h for c, (h, sent, read) in self.hops.items() if sent >= typed and now - read < HOP_TTL}
+        latest = max([count.get(c, 0) for c in self.batch] or [0])  # also covers A -> B -> C -> A
+        return {t: 1 + (count[t] if t in self.batch and t in count else max(count.get(t, 0), latest)) for t in targets}
 
     def signing_key(self):
-        self.key = self.key or load_key()
-        return self.key
+        return load_key()  # not cached: if the key file is replaced, all sessions switch to the new key at once
 
     def conversation(self):
         """Active conversation id: the presence lock the agy process holds open."""
@@ -414,6 +485,7 @@ def _forget(conv, rec):
         remove(dfd, f"{conv}.json")
         remove(dfd, f"{conv}.nag")
         remove(dfd, f"{conv}.mail")
+        remove(dfd, f"{conv}.read")
     finally:
         os.close(dfd)
     ndfd = key_dir("names")
@@ -587,6 +659,10 @@ def tool_send(session, args):
             names = ", ".join(f"{a['name']} (id {a['conv'][:8]})" for a in agents) or "none"
             return f'Error: no single agent "{to}". Live agents: {names}. Use the id if names repeat.'
         targets = match
+    hops = session.next_hops(me, [a["conv"] for a in targets])
+    if max(hops.values()) > MAX_HOPS:
+        return (f"Error: hop limit reached ({MAX_HOPS} messages between agents without your user). Nothing was sent. Stop "
+                "and report to your user; it resets when they type in this session.")
     now = time.time()
     session.sent = [(t, c) for t, c in session.sent if now - t < WINDOW]
     if len(session.sent) + len(targets) > TOTAL_LIMIT or any(
@@ -597,7 +673,7 @@ def tool_send(session, args):
     for target in targets:
         msg_id = f"{now:.6f}-{uuid.uuid4().hex[:8]}"
         msg = {"id": msg_id, "from": session.name, "from_conv": me, "to_conv": target["conv"], "time": now,
-               "text": text}
+               "hops": hops[target["conv"]], "text": text}
         msg["sig"] = signature(session.signing_key(), msg)
         session.sent.append((now, target["conv"]))
         try:
@@ -609,6 +685,7 @@ def tool_send(session, args):
         except (OSError, SystemExit) as e:
             failed.append(f"{target['name']} ({str(e)[:80]})")
             continue
+        session.answered = True
         done.append(f"{target['name']} ({'listening' if target['listening'] else 'not listening: gets it when its listener restarts'})")
     if failed:
         return (("Sent to " + ", ".join(done) + ". " if done else "Error: ") +
@@ -617,57 +694,98 @@ def tool_send(session, args):
         return f"Sent to {', '.join(done)}. Replies will wake you."
     return f"Sent to {', '.join(done)}." + listener_note(me)
 
-def verified(session, conv, name, msg):
+
+def verified(session, key, conv, name, msg):
     """True if msg was signed by one of this user's message servers for this conversation and is new."""
     if msg is None or not isinstance(msg.get("sig"), str) or not isinstance(msg.get("text"), str):
         return False
-    t, now = msg.get("time"), time.time()
-    ok = (hmac.compare_digest(msg["sig"], signature(session.signing_key(), msg))
+    t = msg.get("time")  # a time in the future is fine: the signature shows that one of our servers set it
+    return (hmac.compare_digest(msg["sig"], signature(key, msg))
           and msg.get("to_conv") == conv and f"{msg.get('id')}.json" == name
-          and isinstance(t, (int, float)) and now - MAX_AGE < t < now + 60
+          and type(msg.get("hops")) is int and msg["hops"] >= 1
+          and isinstance(t, (int, float)) and time.time() - MAX_AGE < t
           and msg["id"] not in session.seen)
-    if ok:
-        session.seen[msg["id"]] = t
-    return ok
+
+
+def read_lock(conv):
+    """fd holding the lock that lets one message server at a time read conv's inbox. In the trusted folder."""
+    dfd = key_dir("sessions")
+    try:
+        fd = os.open(f"{conv}.read", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+    finally:
+        os.close(dfd)
+    for _ in range(100):  # at most ~5 s
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            time.sleep(0.05)
+    os.close(fd)
+    raise SystemExit("agy-send-message: another process is reading this session's messages; try again")
 
 
 def read_inbox(session, conv):
-    """Claim messages until MAX_PER_WAKE verified ones (junk doesn't count, at most MAX_SCAN files);
-    returns (verified messages, rejected count, still waiting)."""
-    session.signing_key()  # fail before claiming anything: a claimed message must not be lost
-    session.seen.update(seen_ids(conv))
-    ifd = open_dir("inbox", conv)
-    good, bad, done = [], 0, 0
+    """Read messages until MAX_PER_WAKE verified ones (junk doesn't count, at most MAX_SCAN files) or MAX_READ_BYTES of text;
+    returns (verified messages, rejected count, still waiting). The verified ones stay in the inbox until
+    confirm_read: if this server dies before its answer is out, they are read again instead of lost."""
+    confirm_read(session)
+    lock = read_lock(conv)
+    ifd = None
     try:
+        key = session.signing_key()
+        session.seen.update(seen_ids(conv))
+        ifd = open_dir("inbox", conv)
+        good, bad, done, size = [], 0, 0, 0
         pending = sorted(f for f in os.listdir(ifd) if MSG_RE.match(f))
         for f in pending[:MAX_SCAN]:
-            if len(good) >= MAX_PER_WAKE:
+            if len(good) >= MAX_PER_WAKE or size >= MAX_READ_BYTES:
                 break
             done += 1
-            claim = f".claim-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-            try:  # rename is atomic: only one reader gets each message
-                os.rename(f, claim, src_dir_fd=ifd, dst_dir_fd=ifd)
-            except FileNotFoundError:
-                continue  # another reader took it
-            except OSError:
-                bad += 1  # can't be claimed: drop it so the listener doesn't wake for it again
-                remove(ifd, f)
-                continue
-            msg = read_json(ifd, claim)
-            remove(ifd, claim)
+            msg = read_json(ifd, f)
             try:
-                ok = verified(session, conv, f, msg)
+                ok = verified(session, key, conv, f, msg)
             except Exception:  # odd field types (e.g. a non-ASCII sig) count as forged
                 ok = False
             if ok:
                 good.append(msg)
-            else:
-                bad += 1
+                size += len(json.dumps(msg["text"]))
+                continue
+            bad += 1
+            try:
+                os.remove(f, dir_fd=ifd)
+            except FileNotFoundError:
+                bad -= 1  # already gone
+            except OSError:  # a planted folder: move it aside so the listener doesn't wake for it again
+                set_aside(ifd, f)
+        session.unconfirmed = (conv, ifd, lock, good)
+    except BaseException:
+        if ifd is not None:
+            os.close(ifd)
+        os.close(lock)
+        raise
+    return good, bad, len(pending) - done
+
+
+def confirm_read(session, delivered=True):
+    """The answer with the messages is out: remember their ids and delete the files. If the ids can't be saved (disk
+    full), the files are deleted all the same: else they would be delivered, and wake the agent, again and again.
+    delivered=False: the answer failed, so the messages stay for the next read."""
+    if not session.unconfirmed:
+        return
+    (conv, ifd, lock, msgs), session.unconfirmed = session.unconfirmed, None
+    try:
+        if delivered and msgs:
+            ids = {m["id"]: m["time"] for m in msgs}
+            session.seen.update(ids)
+            try:
+                seen_ids(conv, ids)
+            except (Exception, SystemExit) as e:
+                print(f"agy-send-message: list of delivered messages not saved: {e}", file=sys.stderr)
+            for i in ids:
+                remove(ifd, f"{i}.json")
     finally:
         os.close(ifd)
-        if good:
-            seen_ids(conv, {m["id"]: m["time"] for m in good})
-    return good, bad, len(pending) - done
+        os.close(lock)  # releases the lock
 
 
 def age_text(sec):
@@ -680,6 +798,15 @@ def tool_read(session, args):
     if not me:
         return "Error: this session has no conversation yet."
     good, bad, left = read_inbox(session, me)
+    try:
+        return read_answer(session, me, good, bad, left)
+    except BaseException:
+        confirm_read(session, delivered=False)
+        raise
+
+
+def read_answer(session, me, good, bad, left):
+    session.received(me, good)
     lines = []
     for msg in good:
         # One JSON record per message: a body cannot forge another header.
@@ -695,7 +822,13 @@ def tool_read(session, args):
         lines.append(f"{left} more message(s) are waiting: call read_messages again.")
     if not lines:
         lines.append("No messages.")
-    senders = sorted({clean_name(m.get("from")) for m in good})
+    names = {m["from_conv"]: clean_name(m.get("from")) for m in good}
+    hops = session.next_hops(me, names)
+    ended = sorted({n for c, n in names.items() if hops[c] > MAX_HOPS})
+    senders = sorted({n for c, n in names.items() if hops[c] <= MAX_HOPS})
+    if ended:
+        lines.append(f"Hop limit reached with {', '.join(ended)} ({MAX_HOPS} messages between agents without your user): "
+                     "don't answer; report to your user.")
     if senders:
         lines.append(f"Answer with send_message to {', '.join(senders)} if needed.")
     lines.append(f"Keep your message listener running as a background command: {WAIT_CMD}")
@@ -724,7 +857,7 @@ TOOLS = {
     "list_agents": (tool_list, "List the other agy sessions on this computer you can message. Returns your own "
                     "name, then one JSON record per session: name, id, state (listening or not), cwd.", {}),
     "send_message": (tool_send, "Send a message to another agy session (also how you reply). Arguments: to, message. Send file paths, "
-                     "not file contents (max 4,000 bytes). Its answer wakes you through your message listener; "
+                     "not file contents (max 16,000 bytes). Its answer wakes you through your message listener; "
                      "then call read_messages.",
                      {"to": {"type": "string", "description": "Agent name (or id) from list_agents, or \"all\" for "
                              "every other session"},
@@ -737,7 +870,32 @@ TOOLS = {
 }
 
 
+def clean_leftovers():
+    """Delete reminder and lock files and expired seen lists of conversations that no longer have a session record."""
+    with registry_lock():
+        known, now = records(), time.time()
+        for sub, pattern in (("sessions", r"(.{36})\.(?:nag|mail|read)\Z"), (None, r"seen-(.{36})\.json\Z")):
+            dfd = key_dir(sub)
+            try:
+                for f in os.listdir(dfd):
+                    found = re.match(pattern, f)
+                    if not found or not CONV_RE.match(found.group(1)) or found.group(1) in known:
+                        continue
+                    try:
+                        old = now - os.stat(f, dir_fd=dfd, follow_symlinks=False).st_mtime > MAX_AGE + 120
+                    except OSError:
+                        continue
+                    if old:
+                        remove(dfd, f)
+            finally:
+                os.close(dfd)
+
+
 def keep_registered(session):
+    try:
+        clean_leftovers()
+    except (Exception, SystemExit):
+        pass
     while True:
         try:
             session.register()
@@ -771,6 +929,8 @@ def serve_mcp():
         reply = {"jsonrpc": "2.0", "id": rid}
         reply.update({"error": err} if err else {"result": result})
         print(json.dumps(reply), flush=True)
+        with session.lock:
+            confirm_read(session)
 
 
 def handle(session, req):
@@ -1011,6 +1171,10 @@ def listen(conv):
     while not pending:
         registered = os.path.exists(f"{ROOT}/agents/{conv}.json")
         seen = seen or registered
+        if registered:  # the folders may have been replaced: watch the ones senders use now
+            os.close(afd)
+            os.close(ifd)
+            afd, ifd = open_dir("agents"), open_dir("inbox", conv)
         if seen and not registered:  # this conversation was replaced (/new) or its agy exited
             gone_since = gone_since or time.time()
             if time.time() - gone_since > GONE_AFTER:
