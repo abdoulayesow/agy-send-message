@@ -109,7 +109,8 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
   forge a sender. Only the MCP servers (outside the sandbox) sign and verify; the listener never shows a body
   or sender, so an unverified message can't even reach the agent's context. Copies of real messages are
   rejected: wrong receiver, renamed file, older than 24 h, or an id already delivered (kept on disk, so a
-  restart doesn't reopen replays; a damaged list stops delivery instead of failing open).
+  restart doesn't reopen replays; a damaged list stops delivery instead of failing open; but if the list can't be saved, e.g. disk full, the messages just
+  delivered could be replayed after a restart, for 24 h).
 - **Nothing in `/tmp` decides who a session is.** Names, folders and the session list come from the hidden
   folder and `/proc`; a planted `/tmp` entry is ignored.
 - Messages are returned as one JSON record each (a body can't fake a header); names are limited to
@@ -124,7 +125,8 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
   or an hour passes. A new input from you
   in a session resets its count. To see that, the server looks in agy's own transcript of its conversation for the
   type, source and time of your last input; it never stores or sends transcript text. If the transcript can't be read,
-  the count isn't reset. Counts live in the message server: an agy restart, `/new` or an hour without messages clears
+  the count isn't reset. An agent can write to its own transcript, so it could fake your input: the hop limit stops accidental
+  loops, not an agent that sets out to get around it. Counts live in the message server: an agy restart, `/new` or an hour without messages clears
   them, so a loop slower than one message per hour isn't caught.
 - Send limits only slow bursts: 30 per receiver / 60 total per 10 minutes per sender (reset on agy restart).
   `read_messages` returns at most 20 verified messages per call and takes no more after 32,000 bytes (rejected files
