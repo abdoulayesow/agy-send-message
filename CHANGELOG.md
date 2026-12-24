@@ -15,8 +15,7 @@
 - The guard also accepts the exact listener command with another `python3` given by its full path; agy asks about it unless you allowed it.
 - Another user's agy sessions on the same computer no longer block the install.
 - `uninstall.sh` stops while agy sessions are open and keeps your plugin settings.
-- Tested live with agy 1.6.3 (Gemini) and, on a second computer, 1.6.2 (Claude Sonnet 5.5): updating from 0.8.0 with sessions open, messages
-  between old and new sessions; on the first also status, settings and the guard.
+- Tested live on two computers, with Gemini and Claude Sonnet 5.5 ([results](docs/research/12-upgrade-status-settings.md)).
 - The message format is unchanged. **Upgrading from 0.8.0**: `git pull && ./scripts/install.sh`, sessions can stay open; afterwards
   `agy-send-message update` is enough. From 0.7.2 or older, close your agy sessions first.
 

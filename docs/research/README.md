@@ -16,3 +16,4 @@ match the current version. The plugin was called
 | [09](09-no-approvals.md) | No approval questions: allow entry, guard and Stop hooks |
 | [10](10-hop-limit-and-delivery.md) | Hop limit of 12, live loop test, no messages lost when a reader is killed |
 | [11](11-no-reply-needed.md) | Messages that need no reply: no wake-up, seen at the next turn |
+| [12](12-upgrade-status-settings.md) | Upgrade while sessions stay open, message status, settings |

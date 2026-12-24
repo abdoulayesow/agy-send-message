@@ -21,6 +21,14 @@ One small agy **plugin**: a few small Python files (standard library only), four
 no network (only the `update` command you run yourself goes online), no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
 sandboxed command can't fake a sender (see [Limits](#limits) for computers without agy's sandbox). (Called `agy-mail` before 0.6.0.)
 
+## New in 0.9.0
+
+- **Update while your agy sessions stay open**, from now on with one command: `agy-send-message update`
+- **Message status**: ask your agent whether a message is waiting, read or expired
+- **Your own [settings](#settings)** for message limits and listener reminders
+
+All changes: [CHANGELOG.md](CHANGELOG.md). Coming from an older version: see **Update** below.
+
 ## Install
 
 ```sh
@@ -136,7 +144,7 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 python3 -I tests/test_edge.py     # offline; no agy needed, private temporary folder
 ```
 
-Live tests with agy sessions: [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),
+Live tests with agy sessions: [0.9.0](docs/research/12-upgrade-status-settings.md), [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),
 [up to 0.6.0](docs/research/07-signed-messages.md).
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
