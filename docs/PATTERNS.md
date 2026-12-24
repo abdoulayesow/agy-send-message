@@ -38,7 +38,7 @@ One message to every other session.
 > Tell all the other sessions to commit their work and reply with the commit id.
 
 Uses `to: "all"`. Each receiver gets its own copy and answers on its own. It counts once per receiver against
-the sender's limit of 60 messages per 10 minutes: with 20 other sessions, that is three broadcasts.
+the sender's limit of 60 messages per 10 minutes (default): with 20 other sessions, that is three broadcasts.
 
 ## Fan-out / fan-in (coordinator)
 
@@ -57,8 +57,8 @@ Name the sessions explicitly and say what "done" looks like ("reply with a table
 > When the build is done, let agy-web know. No reply needed.
 
 The agent sends it with `no_reply: true`. An idle receiver stays idle and sees it at its next turn, whatever starts that turn. Use it
-for status and results nobody waits for; if the receiver must act now, send a normal message. It doesn't count towards the
-12-message limit, but does towards the send limits.
+only for news nobody has to act on; if the receiver has the next step (review, merge, accept, answer), send a normal message. It doesn't count towards the
+12-message limit (default), but does towards the send limits.
 
 ## Anti-patterns
 

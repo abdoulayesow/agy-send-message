@@ -1,5 +1,5 @@
 {
   "name": "agy-send-message",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Messages between agy sessions on this computer: list, send, and wake an idle session."
 }

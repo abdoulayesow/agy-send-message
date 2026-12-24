@@ -1,0 +1,164 @@
+empty message refused
+16 KB limit
+unknown target lists names with ids
+cannot send to self
+name already taken refused
+set_name sanitizes
+list shows an id per agent
+30 per agent per 10 min, 31st refused
+listener announces messages without bodies or senders
+read_messages: 30 messages in two reads, in order, sender verified
+inbox emptied after reading
+nothing to read: 'No messages.'
+junk rejected without using the cap: 20 real delivered, rest announced
+next read delivers the other 5
+key file 0600 in a 0700 folder, 32 bytes
+only the genuine message passes (forged, altered, wrong inbox, odd sig rejected; too old deleted)
+replayed message rejected
+replay rejected after a message server restart
+signed message under another file name rejected
+replay rejected with a 1000-id seen list
+damaged seen list: refuses to deliver, message kept
+send to all reaches the other session, not self
+planted /tmp registry entry is ignored
+new session gets a default name, not a planted one
+a live session's name can't be taken
+an ended session's name is free again
+id-like names refused
+short id prefix not accepted as a target
+'all' is a reserved name
+5 sessions starting at once get 5 different names
+two readers: no duplicates, nothing lost
+deeply nested junk session record is ignored
+reader skips a junk message and delivers the next
+planted heartbeat link: listener still announces mail
+planted heartbeat dir: listener still announces mail
+planted heartbeat dir is moved aside
+read-only inbox repaired: message delivered
+message shows its age
+reserved names refused
+name check rejects a trailing newline
+listener refuses without conversation id
+old listener exits after its conversation is replaced
+/new: one entry per agy process, name kept
+hook is silent and safe outside agy
+guard hook: blocks the script except the exact listener command
+guard hook: another interpreter's listener command passes, only as a whole
+guard hook: fails closed only for input that may concern the plugin
+listener command names the Python in mcp_config.json
+stop hook: that entry counts as allowed
+missing, damaged or odd mcp_config.json: this Python, no error
+stop hook: asks to start a missing listener, at most every 30 min
+stop hook: waiting messages get one reminder per new mail despite the 30-min limit, then one for the listener, then none
+stop hook: works after a very long user message
+stop hook: 7 s old or future heartbeat = gone; listener starting during the hook = quiet
+stop hook: after a mail reminder it may ask once more for the listener
+stop hook: quiet when the user didn't allow the listener command
+own-listener note only when it isn't running
+MCP server survives malformed requests
+ping-pong: hops count up to 12, the 13th message is refused
+the 12th message says not to answer
+a listener wake or an older user input doesn't reset it
+to all: refused as a whole at the limit
+a new user input resets it
+three sessions in a ring stop too
+an ended chain doesn't block answering a new request
+... but the ended chain stays ended
+hop counts expire after an hour, also for a third session
+one read, two senders: only the ended chain is refused
+user typed while the 12th message was waiting: it may be answered
+an unrelated message in between doesn't restart a ring
+60 messages in total per 10 min
+/new starts without hop counts
+transcript: missing or a link = no reset, damaged lines skipped
+transcript: only the end of a long file is read
+missing, odd or altered hop counts are rejected
+16,000 control characters arrive intact
+one read stops after 32,000 bytes, the next continues
+typing resets the count also after the clock moved back
+transcript: a future input is skipped for the one before it
+transcript: only UTC times count, with or without fractions
+transcript: a folder in its place leaks no file handles
+no reply: sender is told that nobody is woken
+no reply: listener keeps listening, Stop hook has nothing to announce
+no reply: announced at the start of a turn only
+no reply: a normal message still wakes; no second hint then
+no reply: read together, marked, only the question is to be answered
+tools not allowed: each set of messages announced once; allowed: every turn until read
+a normal message the agent missed is announced too, alone or with others
+no reply: a pile of news doesn't delay a question
+no reply: still possible after the hop limit, and doesn't reset it
+no reply: to all
+no reply: send limits apply
+no reply: the mark can't be added, removed or hidden
+no_reply is optional, other arguments stay required
+no reply: rule, tool, argument and result say to send the next step as a normal message
+wrong argument names are named, with the right ones
+noReply doesn't send a waking message
+No-Reply doesn't send a waking message
+NO_REPLY doesn't send a waking message
+a synonym beside the right name is refused too
+missing `to` is named
+set_name with a wrong name: named, name unchanged
+a really empty message keeps its own error
+a harmless extra argument still sends
+server killed before it confirmed: messages delivered again, then once only
+an answer that failed doesn't use up its messages
+list of delivered messages can't be saved: delivered once, inbox empty, no leftover file
+... also when the error can't be logged: server goes on
+a planted folder is moved aside, not announced again
+signed message from the future (clock moved back) is delivered
+deleted signing key: running sessions agree on the new one
+escaped characters count towards the size of a read
+a waiting listener shows a fresh heartbeat
+inbox replaced while listening: new message still announced
+server start: old reminder files and seen lists deleted, others kept
+dead session pruned, inbox removed
+pid reuse guard: a non-agy pid is not alive
+entry: the listener command names the entry file, not the package
+entry: guard allows the listener command and denies additions
+entry: the start, turn and stop hooks answer
+entry: the listener announces a waiting message
+entry: no or an unknown subcommand prints the usage
+entry: started through a link, same listener command
+entry: ignores modules in the current folder and PYTHONPATH
+entry: a file in the plugin folder can't replace the standard library
+damaged plugin: the guard denies what names the script, and nothing else
+damaged plugin: the listener says so in one line and must not be restarted
+damaged plugin: the other hooks stay silent
+damaged plugin: the message server ends with the reason
+damaged plugin: the same if any one module is missing or cut short
+entry: loads its own package, not an installed one of that name
+entry: a cut-off cache file is replaced, the plugin goes on working
+damaged plugin: the guard denies even if the reason can't be logged
+entry: a cache that doesn't match its source is replaced at once
+entry: the same in a plugin folder that can't be written
+status: nothing sent yet, nothing shown
+status: waiting
+status: still waiting while the answer is on its way
+status: read
+status: only the sender sees it
+status: a planted file can't turn read into waiting
+status: expired after 24 h if still not read
+status: over 24 h old and no trace: unknown
+ids of read messages are kept for 48 h
+messages older than 24 h are still rejected
+status: unknown if the receiver's list is damaged, no error
+status: receiver ended before reading
+status: the last 20, newest first, shortened to one line each
+status: a new conversation starts without the old one's messages
+settings: no file, the defaults
+settings: all four are used
+settings: lowest and highest values
+settings: out of bounds or not a whole number means the default
+settings: one bad value doesn't spoil the others
+settings: a damaged or huge file means the defaults, no error
+settings: a link or a pipe instead of the file is ignored
+settings: no folder, the defaults, and it isn't created
+settings: the sender's own limit counts and is named
+settings: a higher hop limit of the sender doesn't make the receiver reject
+settings: reminder 0 = never asked to start the listener
+guard hook: agents can't change the settings with the command
+guard hook: a long command doesn't slow the settings rule down
+a missing argument is named first, whatever agy adds
+another user's agy sessions don't count

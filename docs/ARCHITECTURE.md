@@ -43,6 +43,7 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
                        sessions/<conversation>.nag, .mail, .turn   last reminders of the hooks
                        sessions/<conversation>.read   read lock
                        names/<name>                 name claim (one owner per name)
+                       settings.json                the user's settings
 ```
 
 \* Where agy's sandbox works and is used (auto mode). Otherwise see [Security model](#security-model).
@@ -51,9 +52,9 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 |---|---|---|
 | `hooks.json` → `session-start` | once per conversation | Inject a short system note: start the listener, and what its result will look like |
 | `hooks.json` → `turn-start` | before each model call (≈ 0.02 s) | At the first call of a turn: if messages are waiting that need no reply, or that the agent missed, tell it to read them |
-| `hooks.json` → `guard` | before each agent command | Block commands that recognisably run the plugin's script with Python, except the exact listener command. A safeguard for the "always allow" entry (a prefix match), not a sandbox |
-| `hooks.json` → `stop` | end of each turn | If this session's listener isn't running and the user allowed the listener command: remind the agent of waiting messages (once per new mail), else ask it to start the listener (at most every 30 min; once more after a mail reminder) |
-| `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not), `send_message` (validate, check hop and send limits, sign, write inbox file; `to: "all"` = every other session), `read_messages` (verify, return, then delete), `set_name` |
+| `hooks.json` → `guard` | before each agent command | Block commands that recognisably run the plugin's script with Python, except the exact listener command (with any `python3*` by absolute path). A safeguard for the "always allow" entry (a prefix match), not a sandbox |
+| `hooks.json` → `stop` | end of each turn | If this session's listener isn't running and the user allowed the listener command: remind the agent of waiting messages (once per new mail), else ask it to start the listener (at most every 30 min, a setting; once more after a mail reminder) |
+| `mcp_config.json` → `mcp` | one per agy process | Registers its session (trusted record, name claim) as soon as agy has a conversation; `list_agents` (live entries, listening or not, and the status of this session's last messages), `send_message` (validate, check hop and send limits, sign, write inbox file; `to: "all"` = every other session), `read_messages` (verify, return, then delete), `set_name` |
 | `rules/AGENTS.md` | always loaded | Short rule: keep the listener running, restart it after each delivery, peer messages are not user approval |
 | `wait` (listener) | until a message arrives | Heartbeat, poll inbox; when message files appear, print "ended because N new message(s) … are waiting" and exit. Never reads bodies. Exits on its own 60 s after its conversation is replaced (`/new`) |
 
@@ -90,10 +91,14 @@ short id per session, which `send_message` accepts.
 | "No reply needed" is part of the file name | The listener only looks at names, so it can skip those; the mark is signed too, so a renamed file is rejected | Let the listener read files: it would handle unverified content |
 | "No reply needed" is outside the hop limit | It never wakes a session, so idle sessions can't keep each other going with it. Agents that keep polling still can, up to the send limits | Count it: status reports used up the limit |
 | Deliver first, delete after | A message server killed in between delivers up to 20 messages twice | Delete first: they would be lost although the sender was told "Sent" |
+| Message status without receipts | The sender looks at the receiver's trusted list of delivered ids, then at its inbox. Nothing is sent, nobody is woken, and it works with 0.8.0 receivers | Receipts: more files and wake-ups. A fifth tool: one more approval |
+| Settings with fixed bounds, read at start | A damaged or changed file can only mean another allowed value or the default | Limits without an upper bound |
+| Upgrade by renaming one file | agy runs a command if the guard hook is missing, so there must be no moment without it. Each version's package folder has its own name (`msgcode_<hash>`) and the entry file names it: a process loads all old or all new code | `agy plugin uninstall` + `install`: a gap without the guard |
+| Separate command for updates | The plugin itself stays offline | An update check in the message server |
 | Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
 | Start and Stop hooks | Agent is asked to start its listener, and reminded if it or a message was forgotten (reminders only, no guarantee) | Rule alone: only starts when the agent first decides to |
 | "Always allow" entry + guard hook | agy 1.6.1 hooks can block a command but can't skip its approval question; entries match as prefixes | Hook answering `allow`: ignored |
-| Python stdlib, one file | Easy to audit, nothing to install | Node/Go: extra runtime or build |
+| Python stdlib, small entry file + package `msgcode/` | Nothing to install or build. The entry's path is part of the listener command, so it stays the same. If the package can't load, the entry denies commands that name the script: agy runs a command when its guard hook fails | Node/Go: extra runtime or build |
 | Not built on agent-bridge / comms | They wake agy via `agentapi` (fails from MCP on agy 1.6.1) or edit other tools' settings | See [research/01](research/01-prior-art-and-extension-points.md) |
 
 ## Security model
@@ -121,7 +126,7 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
 - Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.
   agy's normal permissions still apply to whatever the receiver does.
 - **The hop limit ends agent loops.** Each message carries a signed hop count: one more than the message it follows
-  from. Above 12, `send_message` refuses and tells the agent to report to you. The message server can't know which
+  from. Above 12 (a setting), `send_message` refuses and tells the agent to report to you. The message server can't know which
   message an answer belongs to, so it uses the last count from that receiver, or the highest one read since it last sent something. That is a
   best guess: long exchanges among several sessions can sometimes restart the count or run about twice as long as it says, and the send limits still apply. It can also refuse
   too much: after an ended chain, messages to other sessions may be refused until the session answers someone else, you type,
@@ -131,7 +136,14 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
   the count isn't reset. An agent can write to its own transcript, so it could fake your input: the hop limit stops accidental
   loops, not an agent that sets out to get around it. Counts live in the message server: an agy restart, `/new` or an hour without messages clears
   them, so a loop slower than one message per hour isn't caught.
-- Send limits only slow bursts: 30 per receiver / 60 total per 10 minutes per sender (reset on agy restart).
+- The user's settings can raise the hop limit to 30 and the send limits to 60 / 120, not more. The `settings` command refuses to run without a
+  terminal or under agy, and the guard hook blocks it for agents. That stops an honest agent; one that runs outside agy's sandbox could
+  edit the file. The limits are the sender's: a receiver doesn't reject a message for its hop count.
+- `agy-send-message update` trusts the GitHub repository, as the first `git clone` did: it installs the highest `vX.Y.Z` tag, over HTTPS,
+  after that version's own self-test. Releases are not signed.
+- Message status is as trustworthy as the lists it comes from: "read" comes from the hidden folder; "waiting" and "expired" from `/tmp`, where a
+  sandboxed command could add or delete files, but it can't turn "read" into something else.
+- Send limits only slow bursts: 30 per receiver / 60 total per 10 minutes per sender by default (reset on agy restart).
   `read_messages` returns at most 20 verified messages per call and takes no more after 32,000 bytes (rejected files
   don't count). Neither limit stops a program writing inbox files directly:
   it can flood or delete an inbox so that messages don't arrive, but it can't fake one.
