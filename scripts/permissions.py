@@ -3,6 +3,8 @@
   python3 -I permissions.py add      add 5 entries to ~/.gemini/antigravity-cli/settings.json: the 4 message tools and
                                      the listener command (agy matches it as a prefix; the plugin's guard hook blocks
                                      variations of it)
+  python3 -I permissions.py add --keep-old   the same, but keep the listener entry of an older version, which open agy
+                                     sessions still use
   python3 -I permissions.py remove   remove them (and entries left by older versions and the old agy-mail plugin)
   python3 -I permissions.py status   print yes (all present), no (none) or partly
 
@@ -15,12 +17,27 @@ TOOLS = ("list_agents", "send_message", "read_messages", "set_name")
 ENTRIES = [f"mcp(agy-send-message_messages/{t})" for t in TOOLS]
 OLD = [f"mcp(agy-mail_mail/{t})" for t in ("list_agents", "send_message", "set_name", "read_messages")]
 PLUGIN_FILE = os.path.realpath(os.path.expanduser("~/.gemini/config/plugins/agy-send-message/agy_send_message.py"))
-# Must equal WAIT_CMD in agy_send_message.py: same interpreter (python3 on PATH, links resolved) and file.
-LISTENER = f"command({os.path.realpath(sys.executable)} -I {PLUGIN_FILE} wait)"
-ANY_LISTENER = re.compile(r"^command\(\S+ -I \S*/agy-(send-message|mail)/agy_(send_message|mail)\.py wait\)\Z")
 
 
-def main(action):
+def interpreter():
+    """As in agy_send_message.py: `command` in the installed plugin's mcp_config.json if it is an absolute path, else
+    this Python."""
+    try:
+        with open(os.path.join(os.path.dirname(PLUGIN_FILE), "mcp_config.json")) as f:
+            command = json.load(f)["mcpServers"]["messages"]["command"]
+        if os.path.isabs(command):
+            return command
+    except Exception:
+        pass
+    return os.path.realpath(sys.executable)
+
+
+# Must equal WAIT_CMD in agy_send_message.py, whichever Python runs this script.
+LISTENER = f"command({interpreter()} -I {PLUGIN_FILE} wait)"
+ANY_LISTENER = re.compile(r"^command\(\S+ -I .*/agy-(send-message|mail)/agy_(send_message|mail)\.py wait\)\Z")
+
+
+def main(action, keep_old=False):
     try:
         with open(SETTINGS) as f:
             data = json.load(f)
@@ -39,12 +56,12 @@ def main(action):
     before = list(allow)
     keep = ENTRIES + [LISTENER] if action == "add" else []
     allow[:] = [e for e in allow if e in keep or not (e in OLD or e in ENTRIES or
-                                                      (isinstance(e, str) and ANY_LISTENER.match(e)))]
+                                                      (isinstance(e, str) and ANY_LISTENER.match(e) and not keep_old))]
     if action == "add":
         allow.extend(e for e in keep if e not in allow)
     if action == "add":
-        print(f"agy permissions: listener entry {LISTENER}\n  (it matches only if agy finds this same python3 on its "
-              "PATH; if agy still asks before starting the listener, see docs/DEPLOY.md step 3)")
+        print(f"agy permissions: listener entry {LISTENER}\n  (the Python written into the installed plugin; if agy "
+              "still asks before starting the listener, see docs/DEPLOY.md step 3)")
     if allow == before:
         print("agy permissions: nothing to change")
         return
@@ -65,6 +82,9 @@ def main(action):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("add", "remove", "status"):
+    if sys.argv[1:] == ["add", "--keep-old"]:
+        main("add", keep_old=True)
+    elif sys.argv[1:] in (["add"], ["remove"], ["status"]):
+        main(sys.argv[1])
+    else:
         raise SystemExit(__doc__)
-    main(sys.argv[1])

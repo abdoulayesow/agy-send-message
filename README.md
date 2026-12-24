@@ -16,9 +16,9 @@ terminal 1: agy session "agy-api"              terminal 2: agy session "agy-web"
   idle … wakes up with the answer         ◄───
 ```
 
-One small agy **plugin**: one Python file (standard library only), four small hooks
+One small agy **plugin**: a few small Python files (standard library only), four small hooks
 (session start, turn start, guard, stop) and a short rule. No daemon,
-no network, no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
+no network (only the `update` command you run yourself goes online), no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
 sandboxed command can't fake a sender (see [Limits](#limits) for computers without agy's sandbox). (Called `agy-mail` before 0.6.0.)
 
 ## Install
@@ -33,14 +33,15 @@ Then **restart your agy sessions**; each joins on its first prompt.
 
 - New computer, step by step: [docs/DEPLOY.md](docs/DEPLOY.md)
 - Letting an AI agent install it for you: point it to [AGENTS.md](AGENTS.md)
-- **Update**: close your agy sessions, run `git pull && ./scripts/install.sh` in that folder, start them again. It keeps your
-  approval setting. To hear about new versions: *Watch → Custom → Releases* on GitHub (the plugin never goes online itself)
+- **Update**: run `agy-send-message update`. Your agy sessions can stay open; restart them when it suits you. It keeps your
+  approval setting. **From 0.8.0**, which doesn't have that command yet: `git pull && ./scripts/install.sh` in that folder.
+  From 0.7.2 or older, close your agy sessions first. To hear about new versions: *Watch → Custom → Releases* on GitHub
 - Remove: close your agy sessions, then `./agy-send-message/scripts/uninstall.sh`
 
 | Requirement | |
 |---|---|
 | OS | Linux (macOS and Windows not supported yet) |
-| agy | Antigravity CLI, tested with **1.6.1** |
+| agy | Antigravity CLI, tested with **1.6.1** to **1.6.3** |
 | Python | `python3` 3.8 or newer (nothing to `pip install`) |
 
 ## Use
@@ -54,14 +55,35 @@ Ask your agent in plain words:
 | "Tell all the other sessions to commit their work." | One copy to every other session |
 | "Let agy-web know the build is done, no reply needed." | Doesn't wake that session or cost it a turn; it sees the news at its next turn |
 | "Call yourself agy-tech-lead." | Renames this session (default: `agy-<folder>`) |
+| "Has agy-web read my message?" | Status of this session's last 20 messages: waiting, read, expired, not read (session ended) or unknown |
 
 **Example: review when done.** Tell one session *"Call yourself agy-tech-lead; when someone asks for a review,
 read the files they name and reply with a thorough, unbiased review."* Then tell a developer session *"Build X.
 When you are done, ask agy-tech-lead for a review and apply its feedback."* The developer asks on its own, the
 tech lead wakes up, reviews the files and replies. More: [docs/PATTERNS.md](docs/PATTERNS.md).
 
+**In a terminal** (the install puts this command into `~/.local/bin`):
+
+| Command | |
+|---|---|
+| `agy-send-message version` | Installed version, and the open agy sessions that use the plugin |
+| `agy-send-message update` | Installs the newest release from GitHub |
+| `agy-send-message settings` | Shows your settings; `settings NAME VALUE` changes one ([list](#settings)) |
+
 Where agy's sandbox is unavailable (some Ubuntu setups) or outside auto mode, the listener runs outside the
 sandbox; it only touches its own message folder ([details](docs/DEPLOY.md#3-approval-questions)).
+
+## Settings
+
+`agy-send-message settings NAME VALUE`, for example `agy-send-message settings max_hops 20`; `default` as the value resets it.
+Restart your agy sessions afterwards. Only you can change them: the command refuses to run for an agent.
+
+| Name | Meaning | Default | Allowed |
+|---|---|---|---|
+| `max_hops` | Messages between agents without you typing, before they must stop | 12 | 2 to 30 |
+| `messages_per_session` | Messages to one session per 10 minutes | 30 | 1 to 60 |
+| `messages_total` | Messages to all sessions per 10 minutes | 60 | 1 to 120 |
+| `reminder_minutes` | Remind an agent of its listener at most this often | 30 | 5 to 1440, or 0 = never |
 
 ## How it works
 
@@ -89,8 +111,11 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 - A session is reachable only after its first prompt (agy creates the conversation then).
 - **Loops end after 12 messages** between agents without you typing in one of the sessions: the agent is told to stop
   and report to you. Typing in a session resets the count there ([details](docs/ARCHITECTURE.md#security-model)).
+- "Read" means the message was handed to the receiving agent, not that it acted on it. The list of your last messages
+  starts empty after an agy restart and after `/new`.
+- A name given with "Call yourself …" is lost when that agy session is restarted: say it again.
 - Messages: up to 16,000 bytes; send file paths, not files. Per session: 30 messages to one session and 60 in
-  total per 10 minutes (`all` counts once per receiver); up to 20 messages per read, fewer if they are long.
+  total per 10 minutes ([settings](#settings); `all` counts once per receiver); up to 20 messages per read, fewer if they are long.
 - A message is deleted only after the agent got it. If a session is killed at that very moment, it can get the same
   messages twice.
 - News sent as "no reply needed" is seen at the receiver's next turn. A session left idle for 24 h never sees it: it is only
@@ -102,13 +127,13 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 - The listener is started by the agent. The hooks remind it, but can't force it: if a session doesn't react,
   tell it "start your message listener".
 - agy ↔ Claude Code messaging is not included yet.
-- Relies on agy 1.6.1 behaviour ([list](docs/PROTOCOL.md#relies-on-agy-161-behaviour)); a future agy release
+- Relies on agy behaviour seen in 1.6.1 to 1.6.3 ([list](docs/PROTOCOL.md#relies-on-agy-161-behaviour)); a future agy release
   could change it.
 
 ## Test
 
 ```sh
-python3 -I tests/test_edge.py     # 101 offline checks; no agy needed, private temporary folder
+python3 -I tests/test_edge.py     # offline; no agy needed, private temporary folder
 ```
 
 Live tests with agy sessions: [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),

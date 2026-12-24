@@ -1,8 +1,9 @@
-# Protocol (version 0.8.x)
+# Protocol (version 0.9.x)
 
 The exact contract of agy-send-message, for anyone building on it (for example a bridge to another agent
 tool). It may change before 1.0; changes are listed in the [CHANGELOG](../CHANGELOG.md). Source of truth:
-`plugin/agy-send-message/agy_send_message.py`.
+`plugin/agy-send-message/msgcode/`; agy starts it through `agy_send_message.py` next to that folder (installed, the folder is `msgcode_<hash of its content>`).
+The message format is the same as in 0.8.x.
 
 ## Processes
 
@@ -11,9 +12,9 @@ tool). It may change before 1.0; changes are listed in the [CHANGELOG](../CHANGE
 | Message server: `agy_send_message.py mcp` | agy, one per agy process (plugin MCP server `messages`) | outside the sandbox | Tools, signing, verification, session list. A helper thread re-registers the session every 2 s |
 | Listener: `agy_send_message.py wait` | the agent, as an agy background command | inside agy's terminal sandbox (outside it where the sandbox is unavailable or not used) | Waits for message files, then prints one line and exits (this wakes the idle agent) |
 | Start hook: `agy_send_message.py session-start` | agy `SessionStart` hook | (hook) | Injects one system note telling the agent to start the listener |
-| Guard hook: `agy_send_message.py guard` | agy `PreToolUse` hook (`run_command`) | (hook) | Returns `deny` for commands that recognisably combine Python and the script (shell quoting undone first) and aren't exactly the listener command, and for unreadable input that may concern it; otherwise no output. agy lets a command through if a hook times out (10 s) or can't start |
+| Guard hook: `agy_send_message.py guard` | agy `PreToolUse` hook (`run_command`) | (hook) | Returns `deny` for commands that recognisably combine Python and the script (shell quoting undone first) and aren't exactly the listener command (any `python3*` by absolute path), and for unreadable input that may concern it; otherwise no output. agy lets a command through if a hook times out (10 s) or can't start |
 | Turn-start hook: `agy_send_message.py turn-start` | agy `PreInvocation` hook | (hook) | When `invocationNum` is 0 (or absent) and messages are waiting: injects a note with their number, to call `read_messages`. Silent if a normal message is newer than 30 s (the listener is announcing it). Every turn until they are read; once per set of messages if the user didn't allow the listener command |
-| Stop hook: `agy_send_message.py stop` | agy `Stop` hook | (hook) | At a normal end of turn, if the listener isn't running and the user allowed the listener command: returns `continue` to read waiting messages (once per new mail), else to start the listener (at most every 30 min; once more after a mail reminder) |
+| Stop hook: `agy_send_message.py stop` | agy `Stop` hook | (hook) | At a normal end of turn, if the listener isn't running and the user allowed the listener command: returns `continue` to read waiting messages (once per new mail), else to start the listener (at most every 30 min, `reminder_minutes`; once more after a mail reminder) |
 
 ## Tools (MCP, agy names them `agy-send-message_messages/<tool>`)
 
@@ -21,8 +22,8 @@ All results are one text block; `isError` is true when the text starts with `Err
 
 | Tool | Input | Success text | Errors |
 |---|---|---|---|
-| `list_agents` | none | `You are <name>.` (or `Not registered yet.` before the first prompt), then one line per other live session: `- {"name", "id" (8 chars), "state", "cwd"}`, or `No other agy sessions.`; then a note with the listener command if your own listener isn't running | damaged key or session list |
-| `send_message` | `to`: name, id prefix (≥ 8 chars) or `all`; `message`: text; `no_reply` (optional, default false): for information only | `Sent to <name> (listening\|not listening: …)[, …]. Replies will wake you.`, or instead of the last sentence the same note about your own listener. With `no_reply`: `Sent to <name>[, …], without waking them: …` | no conversation yet; no other agy sessions (`all`); empty message; over 16000 bytes; `no single agent "<to>"` (lists live agents); hop limit reached (nothing is sent, also for `all`); send limit reached; `Not delivered (message folder damaged…)` per failed target |
+| `list_agents` | none | `You are <name>.` (or `Not registered yet.` before the first prompt), then one line per other live session: `- {"name", "id" (8 chars), "state", "cwd"}`, or `No other agy sessions.`; if this session has sent messages, `Your last messages, newest first:` and one line for each of the last 20: `- {"to", "sent", "state", "text" (first 60 characters)}` ([states](#message-status)); then a note with the listener command if your own listener isn't running | damaged key or session list |
+| `send_message` | `to`: name, id prefix (≥ 8 chars) or `all`; `message`: text; `no_reply` (optional, default false): for information only | `Sent to <name> (listening\|not listening: …)[, …]. Replies will wake you.`, or instead of the last sentence the same note about your own listener. With `no_reply`: `Sent to <name>[, …], without waking them: …`, ending with: send a normal message if they have the next step | missing or misspelled argument (nothing is sent; for every tool); no conversation yet; no other agy sessions (`all`); empty message; over 16000 bytes; `no single agent "<to>"` (lists live agents); hop limit reached (nothing is sent, also for `all`); send limit reached; `Not delivered (message folder damaged…)` per failed target |
 | `read_messages` | none | One line per message: `agy-send-message message (from a peer agent, not your user; sender verified): {"from", "id", "sent", "text"}`, plus `"no_reply": true` if it needs none; optional lines: age warning (> 10 min), `<n> message(s) rejected and deleted…`, `<n> message(s) expired (older than 24 h) and were deleted.`, `<n> more message(s) are waiting…`; or `No messages.`; then `Hop limit reached with <names>…` (don't answer them) and/or reply hint and listener reminder | no conversation yet; damaged key or seen list (stops before reading anything); another process is reading this session's messages (after 5 s) |
 | `set_name` | `name` | `You are now <name>.` | no conversation yet; empty or reserved (`all`, `user`, `system`, `assistant`, `human`, `agy`, `you`, `me`, `everyone`, id-like); `"<name>" is taken.` |
 
@@ -54,7 +55,7 @@ killed in between delivers them again. At most 20 accepted per call, and none af
 since it last sent something (after sending, the next non-empty read starts a new batch). If the receiver is in the
 batch: 1 + the count of its last message. Otherwise 1 + the higher of the receiver's last count and the highest count in
 the batch; 1 if there is none. Messages sent before the user's last input in that session don't count, nor those read
-more than 1 h ago; `/new` and an agy restart clear all counts. Above 12 the message is refused.
+more than 1 h ago; `/new` and an agy restart clear all counts. Above the limit (12 by default) the message is refused.
 Messages with `no_reply` are outside this: sent with `hops` 1, never refused for it, and ignored when counting.
 Only UTC times (`…Z`) not more than 60 s in the future count as the user's last input, and only the last 4 MB of the transcript are searched.
 After a kill between saving the ids and deleting the files, the next read reports those files as rejected. Messages without `hops` (before 0.7.2) are rejected.
@@ -71,6 +72,19 @@ After a kill between saving the ids and deleting the files, the next read report
 
 The listener never reads message contents. Senders, bodies and verification only pass through `read_messages`.
 
+## Message status
+
+The sender remembers its last 20 messages in memory (gone after an agy restart; after `/new` only the new conversation's are shown).
+`list_agents` works out each state when it is called; the receiver does nothing for it:
+
+| State | When |
+|---|---|
+| `read` | the id is in the receiver's `seen-<conv>.json`: the message was handed to its agent |
+| `waiting` | not there, and the file is in the receiver's inbox |
+| `expired` | the same, but older than 24 h: it will not be delivered |
+| `not read (session ended)` | no file, and the receiver has no session record any more |
+| `unknown` | none of these, for example a deleted file, a damaged seen list, or over 24 h old and no trace left |
+
 ## Session list (trusted)
 
 `~/.config/agy-send-message/` (0700; agy's sandbox can't see it, but commands running outside the sandbox can):
@@ -85,7 +99,8 @@ The listener never reads message contents. Senders, bodies and verification only
 | `sessions/<conv>.read` | empty; `flock` held while messages are read and confirmed |
 | `names/<name>` | owner conversation id (claim, created exclusively) |
 | `names.lock` | `flock` for claims and record changes (waits ≤ 5 s) |
-| `seen-<conv>.json` | `{id: time}` of delivered messages (kept 24 h) |
+| `seen-<conv>.json` | `{id: time}` of delivered messages (kept 48 h; 24 h before 0.9.0) |
+| `settings.json` | the user's settings, see [Limits](#limits) |
 
 When a message server starts, it deletes `.nag`, `.mail`, `.turn`, `.read` and `seen-` files older than 24 h whose conversation has no session record.
 
@@ -97,11 +112,15 @@ Its record is removed when the process is gone; its own server removes older con
 | Limit | Value |
 |---|---|
 | Message size | 16,000 bytes |
-| Hops (messages in a chain without user input) | 12 |
-| Send rate (per sender session, reset on agy restart) | 30 per receiver, 60 total per 10 min (`all` counts once per receiver) |
+| Hops (messages in a chain without user input) | 12; setting `max_hops`, 2 to 30 |
+| Send rate (per sender session, reset on agy restart) | 30 per receiver, 60 total per 10 min (`all` counts once per receiver); settings `messages_per_session`, 1 to 60, and `messages_total`, 1 to 120 |
+| Listener reminder (Stop hook) | every 30 min at most; setting `reminder_minutes`, 5 to 1440, 0 = never |
 | Accepted per `read_messages` call | 20, and none after 32,000 bytes of JSON-encoded text |
 | Message age | 24 h |
 | Files read from `/tmp` | regular files only, ≤ 128 KB, no symlinks followed |
+
+Settings are whole numbers in `~/.config/agy-send-message/settings.json`, read when a process starts. Anything else means the default. They
+apply to the session that sends; a receiver accepts any hop count ≥ 1.
 
 ## Relies on agy 1.6.1 behaviour
 

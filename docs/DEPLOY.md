@@ -7,8 +7,8 @@ prompt at the end.
 
 ```sh
 uname -s            # Linux
-agy --version       # Antigravity CLI (tested with 1.6.1)
-python3 --version   # 3.8 or newer
+agy --version       # Antigravity CLI (tested with 1.6.1 to 1.6.3)
+python3 --version   # 3.8 or newer (or /usr/bin/python3 is)
 ```
 
 ## 2. Install
@@ -33,16 +33,21 @@ or `remove`. The entries:
 "mcp(agy-send-message_messages/send_message)",
 "mcp(agy-send-message_messages/read_messages)",
 "mcp(agy-send-message_messages/set_name)",
-"command(/usr/bin/python3.12 -I /home/<you>/.gemini/config/plugins/agy-send-message/agy_send_message.py wait)"
+"command(/usr/bin/python3 -I /home/<you>/.gemini/config/plugins/agy-send-message/agy_send_message.py wait)"
 ```
 
-The last one is the listener (your Python and home folder are filled in). agy treats it as a prefix, so the
+The last one is the listener (the plugin's Python and your home folder are filled in). agy treats it as a prefix, so the
 plugin also ships a guard hook that blocks commands that recognisably run its script with Python, other than the
 exact listener command (tested: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
 and keeps asking about the other part. If the guard hook times out (10 s) or can't start, agy lets the command
 through.
 
-After a Python upgrade, run `./scripts/install.sh` again so the entry follows the new Python path.
+The install writes one Python into the plugin and the entry: `/usr/bin/python3` if it is 3.8 or newer, else the
+real file behind `python3` on your `PATH` (not a pyenv shim). So agy and the installer can't end up with different
+ones.
+
+After a Python upgrade: nothing to do with `/usr/bin/python3`. With another Python (the entry names a file such as
+`…/python3.12`), if that file is gone, run `./scripts/install.sh` again.
 
 Answering no also removes these entries if an earlier install added them. agy then asks before each tool the first time in each conversation, and before each start of the
 listener when it can't use its sandbox (see below).
@@ -74,16 +79,29 @@ The second session wakes up by itself and answers. If it doesn't, tell it "start
 | "Ask agy-web which port it uses." | Message sent; the reply wakes your session |
 | "Tell all the other sessions to commit their work." | One message to every other session |
 | "Call yourself agy-tech-lead." | Renames this session |
+| "Has agy-web read my message?" | Waiting, read, expired, not read (session ended) or unknown |
 
-**Update**: close your agy sessions, then `git pull && ./scripts/install.sh`, then start them again. It keeps the
-approval setting from step 3; `--allow-tools` or `--no-allow-tools` changes it. If sessions are still open, it lists their folders.
+**Update**: `agy-send-message update`. It downloads the newest release from GitHub into a temporary folder, runs its self-test
+and installs it. If something fails, it says so and which version is installed. It keeps the approval setting from step 3
+(`./scripts/install.sh --allow-tools` or `--no-allow-tools` changes it). Without that command (0.8.0):
+`git pull && ./scripts/install.sh`.
+
+**agy sessions can stay open during an update** from 0.8.0 or newer. Each keeps its version of the message tools until you
+restart it, and old and new sessions can message each other; the guard hook is the new one at once. From 0.7.2 or older, or for a
+later version that changes the message format, the install lists the open sessions and stops: close them first.
+
+**Settings**: `agy-send-message settings` ([list](../README.md#settings)), stored in `~/.config/agy-send-message/settings.json`.
+A missing or wrong value in that file means the default.
+
+If `~/.local/bin` is not on your `PATH`, the install says so: start the command as `~/.local/bin/agy-send-message`. If another
+program of that name is already there, it is left alone and the command isn't installed.
 
 **Upgrading from agy-mail (before 0.6.0)**: close your agy sessions and run `./scripts/install.sh`: it removes
 the old plugin, its folders and (whether you answer yes or no) its old entries. If you had
 chosen "always allow" in agy itself for a broader command, such as anything starting with `python3`, remove that by hand.
 
-**Remove**: close your agy sessions, then `./scripts/uninstall.sh` (also removes the step 3 entries; the backup
-`settings.json.before-agy-send-message` stays). Don't use only `agy plugin uninstall`: the listener entry would stay
+**Remove**: close your agy sessions, then `./scripts/uninstall.sh` (also removes the step 3 entries and the command; your
+plugin settings and the backup `settings.json.before-agy-send-message` stay). Don't use only `agy plugin uninstall`: the listener entry would stay
 without its guard.
 
 ## Prompt for the agent that manages the computer

@@ -17,5 +17,11 @@ jobs:
         run: for f in scripts/*.sh; do sh -n "$f" || exit 1; done
       - name: Offline tests
         run: python3 -I tests/test_edge.py
+      - name: Test runner
+        run: python3 -I tests/test_runner.py
       - name: Install script
         run: python3 -I tests/test_install.py
+      - name: Upgrade
+        run: python3 -I tests/test_deploy.py
+      - name: Command
+        run: python3 -I tests/test_cli.py

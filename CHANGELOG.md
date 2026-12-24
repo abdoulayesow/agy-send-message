@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 (2026-12-23)
+- **Update while your agy sessions are open.** Sessions keep working on 0.8.0 until you restart them, and old and new ones can message each
+  other. The guard hook is never missing during an update.
+- **New command `agy-send-message`** (in `~/.local/bin`): `version`, `update` and `settings`. The plugin itself still never goes online.
+- **Message status**: `list_agents` also shows what became of the session's last 20 messages: waiting, read, expired, not read (session
+  ended) or unknown.
+- **Settings**: hop limit, both send limits and how often an agent is reminded of its listener, within fixed bounds. Defaults unchanged.
+- The code is now a package of small files with one topic each, started by the same `agy_send_message.py`. If it is damaged, the guard blocks
+  commands that name the script instead of letting them through.
+- One Python for the plugin and its allow entry, also with pyenv. If the entry named another one, the install replaces it.
+- Clearer texts for agents on when to use `no_reply`: only if nobody has to act.
+- A tool call with a misspelled argument (`noReply`) or a missing one does nothing and says so; before, a misspelled one was ignored.
+- The guard also accepts the exact listener command with another `python3` given by its full path; agy asks about it unless you allowed it.
+- Another user's agy sessions on the same computer no longer block the install.
+- `uninstall.sh` stops while agy sessions are open and keeps your plugin settings.
+- Tested live with agy 1.6.3 (Gemini) and, on a second computer, 1.6.2 (Claude Sonnet 5.5): updating from 0.8.0 with sessions open, messages
+  between old and new sessions; on the first also status, settings and the guard.
+- The message format is unchanged. **Upgrading from 0.8.0**: `git pull && ./scripts/install.sh`, sessions can stay open; afterwards
+  `agy-send-message update` is enough. From 0.7.2 or older, close your agy sessions first.
+
 ## 0.8.0 (2026-12-22)
 - **Messages that need no reply.** `send_message` has an optional `no_reply`: the message doesn't wake the receiver, which sees it
   at its next turn. News no longer costs an idle session a turn. New `PreInvocation` hook (about 0.02 s per model call).
