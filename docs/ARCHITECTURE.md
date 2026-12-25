@@ -81,6 +81,12 @@ share one. `listening` = listener heartbeat in `/tmp` younger than 15 s (a hint 
 process: after `/new` the old conversation's record is removed and the name is kept. `list_agents` also shows a
 short id per session, which `send_message` accepts.
 
+**When a lookup fails**: all lookups of processes are in `msgcode/processes.py` (on macOS, `macos.py`). A process counts as ended if there
+is none, or it has another name or another user. If that can't be told, nothing is deleted and the session is hidden
+from lists until the next good answer; if agy's open files can't all be read, the server keeps its conversation. A
+server whose parent is not `agy` registers nothing, deletes nothing, and its tools say why. `settings` refuses when it
+can't tell whether an agent runs it.
+
 ## Design decisions
 
 | Decision | Why | Rejected alternative |

@@ -189,6 +189,7 @@ def tool_set_name(session, args):
             if not claim_name(name, conv, session.agy_pid):
                 return f'Error: "{name}" is taken.'
             release_name(session.name, conv)
+            claim_name(name, conv, session.agy_pid)  # again: if only the case changed, macOS has one file for both names
             session.name = name
             write_record(conv, name, session.agy_pid)
     return f"You are now {name}."

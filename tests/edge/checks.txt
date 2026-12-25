@@ -162,3 +162,37 @@ guard hook: agents can't change the settings with the command
 guard hook: a long command doesn't slow the settings rule down
 a missing argument is named first, whatever agy adds
 another user's agy sessions don't count
+lookup error: the session's record, name and messages stay
+lookup error: the session is hidden from lists until the next good answer
+lookup: a missing process or another user's counts as ended
+lookup error: a Python or unnamed process that can't be read counts as a possibly open session, others don't
+lookup: a half-read file list never switches the conversation
+lookup: a file closed while reading is no error
+unrecognised parent: the server registers and deletes nothing
+unrecognised parent: every tool says why
+a live session's name can't be taken in other letter case
+changing only the letter case keeps the name
+mac lookups: name, parent and owner are read from the process's record
+mac lookups: a missing process and a zombie count as ended
+mac lookups: not permitted or any other failure is unknown, never ended
+mac lookups: a short answer or another process's is unknown
+mac lookups: another user's process counts as ended
+mac lookups: open locks are matched by device and file number; no presence folder, no locks
+mac lookups: devices are compared on 32 bits
+mac lookups: a file closed while reading is no error
+mac lookups: any other failure while reading the open files makes the lock list unknown
+mac lookups: a lock file replaced or removed while reading gives no wrong conversation
+mac lookups: the working folder is read; a short or empty answer is an error
+mac lookups: only the counted arguments are returned, never the environment behind them
+mac lookups: arguments cut short or a failing call are unknown
+mac lookups: arguments of an ended process, or of a number another user got, are those of an ended one
+mac lookups: this user's processes are listed; a failing call or half an entry is an error
+mac lookups: a full buffer is asked for again, larger
+mac lookups: a list that never fits is an error, not a part of it
+mac lookups: every system function has its argument and result types declared
+mac lookups: the plugin takes them on macOS, and not on Linux
+mac lookups: loading the plugin, the guard and the listener don't load ctypes
+macOS: own name, parent, owner, folder and arguments are right
+macOS: another user's process is answered, with its owner
+macOS: a process called agy is found as agy, with the lock it holds
+macOS: an ended process counts as ended

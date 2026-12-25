@@ -25,3 +25,36 @@ jobs:
         run: python3 -I tests/test_deploy.py
       - name: Command
         run: python3 -I tests/test_cli.py
+  test-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]  # Apple chip and Intel, two macOS versions
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PY: /Library/Developer/CommandLineTools/usr/bin/python3  # what the installer picks first
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System
+        run: sw_vers; uname -m; "$PY" -V; ls -l /opt/homebrew/bin/python3 /usr/local/bin/python3 || true
+      - name: Check the shell scripts
+        run: for f in scripts/*.sh; do /bin/sh -n "$f" || exit 1; done
+      # Each file runs even if one before it failed, so that one run shows all problems.
+      - name: Offline tests
+        if: ${{ !cancelled() }}
+        run: '"$PY" -I tests/test_edge.py'
+      - name: Test runner
+        if: ${{ !cancelled() }}
+        run: '"$PY" -I tests/test_runner.py'
+      - name: Install script
+        if: ${{ !cancelled() }}
+        run: '"$PY" -I tests/test_install.py'
+      - name: Upgrade
+        if: ${{ !cancelled() }}
+        run: '"$PY" -I tests/test_deploy.py'
+      - name: Command
+        if: ${{ !cancelled() }}
+        run: '"$PY" -I tests/test_cli.py'

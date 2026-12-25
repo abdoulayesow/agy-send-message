@@ -49,3 +49,39 @@ peer.register()
 convs = [a["conv"] for a in m.live_agents()]
 check("/new: one entry per agy process, name kept", peer.name == "agy-b" and NEW in convs and PEER not in convs
       and not os.path.exists(os.path.join(m.ROOT, "agents", PEER + ".json")), f"{peer.name} {convs}")
+
+# A disk that ignores upper/lower case (macOS): "Case" and "case" are one file. Here: a hard link, removed together.
+CASE = "22222222-0000-0000-0000-00000000000d"
+NAMES = os.path.join(m.KEY_DIR, "names")
+real_remove = m.remove
+
+
+def remove_any_case(dfd, name):
+    for entry in os.listdir(dfd):
+        if entry.lower() == name.lower():
+            real_remove(dfd, entry)
+
+
+other_agy = subprocess.Popen(["sleep", "30"])
+m.claim_name("case-app", CASE, other_agy.pid)
+m.write_record(CASE, "case-app", other_agy.pid)
+m.remove = remove_any_case
+try:
+    os.link(os.path.join(NAMES, "case-app"), os.path.join(NAMES, "case-App"))
+    answer = m.tool_set_name(me, {"name": "case-App"})
+    check("a live session's name can't be taken in other letter case", "taken" in answer
+          and os.path.exists(os.path.join(NAMES, "case-app")), answer)
+    other_agy.kill()
+    other_agy.wait()
+    m.live_agents()
+    before = me.name
+    os.link(os.path.join(NAMES, before), os.path.join(NAMES, before.upper()))
+    answer = m.tool_set_name(me, {"name": before.upper()})
+    with open(os.path.join(NAMES, before.upper())) if os.path.exists(os.path.join(NAMES, before.upper())) else open(os.devnull) as f:
+        check("changing only the letter case keeps the name", answer.startswith("You are") and f.read() == me._conv, answer)
+    m.tool_set_name(me, {"name": before})
+finally:
+    m.remove = real_remove
+    other_agy.kill()
+    other_agy.wait()
+m.tool_set_name(me, {"name": "agy-a"})

@@ -1,35 +1,30 @@
 """All we know about agy's own files and processes: presence locks, transcript, settings, process names."""
 import calendar, json, os, re, stat, time
 
-from .base import AGENT_COMM, BRAIN, PRESENCE, TRANSCRIPT_TAIL, WAIT_CMD
+from .base import AGENT_COMM, BRAIN, TRANSCRIPT_TAIL, WAIT_CMD
+from .processes import arguments, open_locks, own_processes, process_info, working_folder
 
 
 def pid_alive(pid):
+    """True: an agy process of this user runs as pid. False: it ended. None: can't tell, so delete nothing."""
     if not isinstance(pid, int) or not 1 < pid <= 4194304:
         return False
     try:
-        os.kill(pid, 0)
-        if AGENT_COMM:
-            with open(f"/proc/{pid}/comm") as f:
-                return f.read().strip() == AGENT_COMM
-        return True
+        found = process_info(pid)
     except OSError:
+        return None
+    if found is None:
         return False
+    name, _, owner = found
+    return owner == os.getuid() and (not AGENT_COMM or name == AGENT_COMM)
 
 
 def held(pid, conv):
     """True if agy process pid holds conversation conv's presence lock (agy keeps it open while active)."""
-    want = os.path.join(PRESENCE, f"{conv}.lock")
     try:
-        for fd in os.listdir(f"/proc/{pid}/fd"):
-            try:
-                if os.readlink(f"/proc/{pid}/fd/{fd}") == want:
-                    return True
-            except OSError:
-                continue
+        return conv in open_locks(pid)
     except OSError:
-        pass
-    return False
+        return False  # can't tell: hidden until the next good answer
 
 
 def last_user_input(conv):
@@ -63,19 +58,17 @@ def last_user_input(conv):
 
 
 def agy_ancestor():
-    """pid of the agy process that runs this hook (walk up the parent chain)."""
+    """pid of the agy process that runs this hook (walk up the parent chain), None if none does; OSError if it can't
+    be told."""
     pid = os.getppid()
     for _ in range(8):
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                stat_line = f.read()
-            with open(f"/proc/{pid}/comm") as f:
-                comm = f.read().strip()
-        except OSError:
+        found = process_info(pid)
+        if found is None:
             return None
-        if comm == "agy":
+        name, parent, _ = found
+        if name == "agy":
             return pid
-        pid = int(stat_line.rsplit(")", 1)[1].split()[1])
+        pid = parent
         if pid <= 1:
             return None
     return None
@@ -98,33 +91,45 @@ def listener_allowed():
 def open_sessions():
     """One line per agy session (or process) of this user that runs this plugin's message server or listener."""
     me, found = {os.getpid(), os.getppid()}, set()
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        if int(pid) in me:
+    for pid in own_processes():
+        if pid in me:
             continue
         try:
-            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
-                continue  # another user's agy
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                args = f.read().split(b"\0")
-            if any(a.endswith((b"/agy_send_message.py", b"/agy_mail.py")) for a in args) and (b"mcp" in args or b"wait" in args):
-                found.add(session_of(pid))
-        except (OSError, IndexError, ValueError):
+            args = arguments(pid)
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # ended meanwhile
+        except OSError:  # listed, so that the installer doesn't take it for closed
+            if may_be_ours(pid):
+                found.add(f"  process {pid} (can't be read: it may be an agy session)")
             continue
+        if any(a.endswith((b"/agy_send_message.py", b"/agy_mail.py")) for a in args) and (b"mcp" in args or b"wait" in args):
+            found.add(session_of(pid))
     return sorted(found)
+
+
+def may_be_ours(pid):
+    """For a process whose arguments can't be read (macOS protects system programs): only Python runs this plugin,
+    so another name rules it out."""
+    try:
+        found = process_info(pid)
+    except OSError:
+        return True
+    return found is not None and (not found[0] or found[0].lower().startswith("python"))
 
 
 def session_of(pid):
     """The agy session a process belongs to, as text; the process itself if there is none."""
-    up = pid
     try:
+        found = process_info(pid)
         for _ in range(8):
-            with open(f"/proc/{up}/stat", errors="replace") as f:
-                up = f.read().rsplit(")", 1)[1].split()[1]
-            with open(f"/proc/{up}/comm", errors="replace") as f:
-                if f.read().strip() == "agy":
-                    folder = ascii(os.readlink(f"/proc/{up}/cwd"))[1:-1]
-                    return f"  agy in {folder} (process {up})"
-    except (OSError, IndexError):
+            if not found:
+                break
+            up = found[1]
+            found = process_info(up)
+            if found and found[0] == "agy":
+                folder = ascii(working_folder(up))[1:-1]
+                return f"  agy in {folder} (process {up})"
+    except OSError:
         pass
     return f"  process {pid}"
 

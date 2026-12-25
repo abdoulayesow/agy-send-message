@@ -116,7 +116,11 @@ def update():
 
 
 def settings(name=None, value=None):
-    if plugin_module("agy").agy_ancestor() or not sys.stdin.isatty():
+    try:
+        is_agent = plugin_module("agy").agy_ancestor() is not None
+    except OSError as problem:
+        fail(f"can't tell whether an agent runs this ({problem}), so nothing was changed; settings are for you, not for agents.")
+    if is_agent or not sys.stdin.isatty():
         fail("settings are for you, not for agents: run this yourself in a terminal.")
     module = plugin_module("settings")
     if name is not None:

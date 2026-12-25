@@ -2,12 +2,13 @@
 # Install the agy-send-message plugin into Antigravity CLI. Undo with scripts/uninstall.sh.
 set -eu
 CDPATH= cd -- "$(dirname "$0")/.."
-[ "$(uname -s)" = Linux ] || { echo "agy-send-message: Linux only for now." >&2; exit 1; }
+. scripts/find-python.sh
 command -v agy >/dev/null || { echo "agy-send-message: 'agy' not found on PATH." >&2; exit 1; }
-command -v python3 >/dev/null || { echo "agy-send-message: 'python3' not found on PATH." >&2; exit 1; }
+find_python || { echo "agy-send-message: not installed: needs a working Python 3.8+ (python3 on PATH; on macOS:" \
+  "xcode-select --install, or Homebrew's python)." >&2; exit 1; }
 case "${1:-}" in ""|--allow-tools|--no-allow-tools) ;; *) echo "usage: $0 [--allow-tools|--no-allow-tools]" >&2; exit 2 ;; esac
 # The one Python that agy will start the plugin with; also used below (see scripts/deploy.py).
-py=$(python3 -I scripts/deploy.py pick) || { echo "agy-send-message: not installed: needs a working Python 3.8+." >&2; exit 1; }
+py=$("$py" -I scripts/deploy.py pick) || { echo "agy-send-message: not installed: needs a working Python 3.8+." >&2; exit 1; }
 
 plugins=$(agy plugin list) || { echo "agy-send-message: not installed: \`agy plugin list\` failed." >&2; exit 1; }
 listed() { printf '%s\n' "$plugins" | grep -qE "^- $1 \("; }

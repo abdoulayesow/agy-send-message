@@ -3,6 +3,7 @@ import contextlib, fcntl, os, re, stat, threading, time
 
 from .base import CONV_RE, ID_LIKE, LISTEN_FRESH, NAME_RE, RESERVED, is_fresh
 from .files import key_dir, open_dir, read_json, remove, write_json
+from .processes import working_folder
 from .agy import held, pid_alive
 from .inbox import drop_inbox
 
@@ -76,7 +77,7 @@ def write_record(conv, name, pid):
 def forget(conv, rec, dead_only=True):
     """Drop a session that ended (or was replaced by /new): record, name claim, marker, inbox."""
     with registry_lock():
-        if records().get(conv) == rec and (not pid_alive(rec["pid"]) or not dead_only):
+        if records().get(conv) == rec and (pid_alive(rec["pid"]) is False or not dead_only):
             _forget(conv, rec)
 
 
@@ -117,7 +118,8 @@ def name_owner(ndfd, name):
 
 def claim_name(name, conv, pid):
     """Atomically take name for conv. A claim held by a live other session wins; a dead one is taken over,
-    as is one held by our own agy process (an older conversation before /new)."""
+    as is one held by our own agy process (an older conversation before /new). On a disk that ignores upper/lower case
+    (macOS), "App" finds the claim of "app"."""
     if not NAME_RE.match(name) or name.lower() in RESERVED or ID_LIKE.match(name):
         return False
     with registry_lock():
@@ -135,7 +137,7 @@ def _claim_name(name, conv, pid):
                 if owner == conv:
                     return True
                 rec = records().get(owner) if owner else None
-                if rec and rec["name"] == name and rec["pid"] != pid and pid_alive(rec["pid"]):
+                if rec and rec["name"].lower() == name.lower() and rec["pid"] != pid and pid_alive(rec["pid"]) is not False:
                     return False
                 remove(ndfd, name)
                 continue
@@ -162,17 +164,17 @@ def live_agents():
     afd = open_dir("agents")
     try:
         for conv, rec in sorted(records().items()):
-            if not pid_alive(rec["pid"]):
+            alive = pid_alive(rec["pid"])
+            if alive is False:
                 forget(conv, rec)  # agy exited (its own server removes conversations replaced by /new)
-                continue
-            if not held(rec["pid"], conv):
-                continue  # not active right now: hide it, but keep its record, name and mail
+            if not alive or not held(rec["pid"], conv):
+                continue  # not active or unknown right now: hide it, but keep its record, name and mail
             try:
                 age = time.time() - os.stat(f"{conv}.listen", dir_fd=afd, follow_symlinks=False).st_mtime
             except OSError:
                 age = None
             try:
-                cwd = os.readlink(f"/proc/{rec['pid']}/cwd")
+                cwd = working_folder(rec["pid"])
             except OSError:
                 cwd = "?"
             out.append({"name": rec["name"], "cwd": re.sub(r"[\x00-\x1f\x7f]", "?", cwd)[:200], "conv": conv,

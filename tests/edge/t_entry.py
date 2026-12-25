@@ -2,6 +2,7 @@
 import ast, glob, json, marshal, os, shutil, subprocess, sys, time
 
 from common import ME, PLUGIN, check, m
+from portable import under_agy, unwritable
 
 HOME = os.path.join(m.ROOT, "home")
 FOLDER = os.path.join(HOME, "plugins", "agy-send-message")
@@ -10,9 +11,6 @@ CODE = os.path.join(FOLDER, "msgcode")
 MESSAGES = os.path.join(HOME, "messages")
 WAIT = f"{os.path.realpath(sys.executable)} -I {ENTRY} wait"
 HOOKS = ("session-start", "turn-start", "stop")
-# Runs a command as the child of a process named agy: the hooks look for one.
-AS_AGY = ("import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(15, b'agy', 0, 0, 0); "
-          "sys.exit(subprocess.run(sys.argv[1:]).returncode)")
 
 
 def fresh():
@@ -28,12 +26,12 @@ def fresh():
         f.write(text.replace(real, f"ROOT = {MESSAGES!r}"))
 
 
-def run(*args, stdin="", entry=ENTRY, cwd="/", under_agy=False, **env):
+def run(*args, stdin="", entry=ENTRY, cwd="/", as_agy=False, **env):
     if entry == ENTRY and args and args[0] in ("mcp", "wait"):  # without a folder: install.sh would take it for a session
         entry, cwd = os.path.basename(ENTRY), FOLDER
     cmd = [sys.executable, "-I", entry, *args]
-    if under_agy:
-        cmd = [sys.executable, "-I", "-c", AS_AGY] + cmd
+    if as_agy:  # the hooks look for an agy among their parents
+        cmd = under_agy(m.ROOT) + cmd
     env = dict({k: v for k, v in os.environ.items() if k != "ANTIGRAVITY_CONVERSATION_ID"}, HOME=HOME, **env)
     return subprocess.run(cmd, input=stdin, cwd=cwd, env=env, capture_output=True, text=True, timeout=20)
 
@@ -70,7 +68,7 @@ open(os.path.join(MESSAGES, "inbox", ME, f"{time.time() - 300:.6f}-0000000a.json
 with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
     json.dump({"permissions": {"allow": [f"command({WAIT})"]}}, f)
 event = json.dumps({"conversationId": ME, "invocationNum": 0, "terminationReason": "NO_TOOL_CALL"})
-got = [run(hook, stdin=event, under_agy=True).stdout for hook in HOOKS]
+got = [run(hook, stdin=event, as_agy=True).stdout for hook in HOOKS]
 check("entry: the start, turn and stop hooks answer", WAIT in got[0] and "1 message(s)" in got[1] and WAIT in got[2], got)
 p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
 check("entry: the listener announces a waiting message", "1 new message(s)" in p.stdout and p.returncode == 0, p)
@@ -195,7 +193,7 @@ for kind, damage in DAMAGE.items():
     p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
     listeners[kind] = p.returncode == 0 and p.stdout.count("\n") == 1 and "Do not restart the listener" in p.stdout \
         and "Traceback" not in p.stderr
-    answers = [run(hook, stdin=event, under_agy=True) for hook in HOOKS]
+    answers = [run(hook, stdin=event, as_agy=True) for hook in HOOKS]
     hooks[kind] = all(p.returncode == 0 and not p.stdout and "damaged" in p.stderr for p in answers)
     p = run("mcp")
     servers[kind] = p.returncode == 1 and not p.stdout and "damaged" in p.stderr
@@ -217,9 +215,10 @@ check("damaged plugin: the same if any one module is missing or cut short", got 
 
 fresh()
 write_app("def broken(:\n")
-got = []
-for stderr in ("2>/dev/full", "2>&-"):
-    got.append(subprocess.run(["sh", "-c", f'"$0" -I "$1" guard {stderr}', sys.executable, ENTRY], input=DENIED[1],
-                              stdout=subprocess.PIPE, text=True, timeout=20, env=dict(os.environ, HOME=HOME)))
+got, full = [], unwritable()
+for redirect, stderr in (("", full), ("2>&-", None)):
+    got.append(subprocess.run(["sh", "-c", f'"$0" -I "$1" guard {redirect}', sys.executable, ENTRY], input=DENIED[1],
+                              stdout=subprocess.PIPE, stderr=stderr, text=True, timeout=20, env=dict(os.environ, HOME=HOME)))
+os.close(full)
 check("damaged plugin: the guard denies even if the reason can't be logged",
       all(p.returncode == 0 and p.stdout.startswith('{"decision": "deny"') for p in got), got)

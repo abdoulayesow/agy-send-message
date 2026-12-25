@@ -119,8 +119,8 @@ check("transcript: only UTC times count, with or without fractions", typed_at("2
       and typed_at("2026-01-02T03:04:05.123Z") == 1767323045)
 os.remove(log)
 os.mkdir(log)
-before = len(os.listdir("/proc/self/fd"))
+before = len(os.listdir("/dev/fd"))
 for _ in range(20):
     m.last_user_input(A)
-check("transcript: a folder in its place leaks no file handles", len(os.listdir("/proc/self/fd")) == before)
+check("transcript: a folder in its place leaks no file handles", len(os.listdir("/dev/fd")) == before)
 restart()

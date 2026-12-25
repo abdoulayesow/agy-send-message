@@ -1,6 +1,7 @@
 """Helper for install.sh and uninstall.sh: one Python for the installer and agy, and upgrades while sessions are open.
 
-  python3 -I deploy.py pick                  print the interpreter agy will start the plugin with
+  python3 -I deploy.py pick                  print the interpreter agy will start the plugin with (Linux: the system's
+                                             python3, else the one behind `python3`; macOS: see MAC_PYTHONS)
   python3 -I deploy.py stage <interpreter>   copy the plugin into a temporary folder, with that interpreter written in,
                                              and print the copy's path (the caller deletes its parent folder)
   python3 -I deploy.py switch <staged copy> [--sessions-open]
@@ -20,12 +21,17 @@ names that folder, is the one switch: a process loads all old or all new code.
 import fcntl, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 SYSTEM = "/usr/bin/python3"  # not resolved: the link survives operating system Python upgrades
+MACOS = sys.platform == "darwin"
+# macOS: Apple's command line tools first (the system's Python), then Homebrew's links. Written in unresolved: Homebrew's
+# real paths hold an "@" and change with updates. SYSTEM there is a stub: see opens_apples_window.
+MAC_PYTHONS = ("/Library/Developer/CommandLineTools/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3")
 SCRIPTS = os.path.dirname(os.path.realpath(__file__))
 PLUGIN = os.path.join(SCRIPTS, "..", "plugin", "agy-send-message")
 COMMAND = os.path.expanduser("~/.local/bin/agy-send-message")
 OUR_COMMAND = "agy-send-message command, installed by scripts/install.sh"  # in the first lines of cli.py
 INSTALLED = os.path.expanduser("~/.gemini/config/plugins/agy-send-message")
 SAME_FORMAT_SINCE = "0.8.0"  # oldest version whose open sessions understand this one; raise it with every format change
+MAC_SINCE = "0.10.0"  # first version of ours on macOS: an older one installed there is another build
 ENTRY = "agy_send_message.py"
 PACKAGE = "msgcode"
 NEW = ".new"  # written, not yet renamed into place
@@ -48,17 +54,39 @@ def probe(python):
 
 def pick(system=None, path=None):
     system = system or SYSTEM
-    if probe(system):
-        python = system
-    else:  # asked for its own path, so that a pyenv shim is never written in
-        found = shutil.which("python3", path=path)
-        python = found and probe(found)
-    if not python:
-        raise SystemExit("agy-send-message: needs Python 3.8+.")
-    if not PLAIN.match(python):
-        raise SystemExit(f"agy-send-message: can't use the Python interpreter {python!r}: its path must be a python3* "
+    refused = None
+    for python in usable_pythons(system, path):
+        if PLAIN.match(python):
+            return python
+        refused = refused or python
+    if refused:
+        raise SystemExit(f"agy-send-message: can't use the Python interpreter {refused!r}: its path must be a python3* "
                          "file, without spaces or shell characters.")
-    return python
+    hint = " On macOS: run `xcode-select --install`, or install Homebrew's python." if MACOS else ""
+    raise SystemExit("agy-send-message: needs Python 3.8+." + hint)
+
+
+def usable_pythons(system, path):
+    """What could be written into the plugin, best first."""
+    for python in MAC_PYTHONS if MACOS else (system,):
+        if not (MACOS and opens_apples_window(python, system)) and probe(python):
+            yield python
+    found = shutil.which("python3", path=path)  # asked for its own path, so that a pyenv shim is never written in
+    if found and not (MACOS and opens_apples_window(found, system)):
+        real = probe(found)
+        if real and not (MACOS and real == system):
+            yield real
+
+
+def opens_apples_window(python, stub):
+    """True if running `python` would only ask to install Apple's developer tools: it is the stub, and they're missing."""
+    try:
+        if not (os.path.exists(python) and os.path.exists(stub) and os.path.samefile(python, stub)):
+            return False
+        return subprocess.run(["xcode-select", "-p"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        return True  # can't tell: better not run it
 
 
 def rewrite(path, old, new):
@@ -239,7 +267,10 @@ def numbers(text):
 def keeps_sessions(plugin=PLUGIN, installed=INSTALLED):
     """Sessions opened with the installed version go on working with this one: same message format, no downgrade."""
     found = installed_versions(installed)
-    return None not in found and numbers(SAME_FORMAT_SINCE) <= min(found) and max(found) <= version(plugin)
+    since = numbers(SAME_FORMAT_SINCE)
+    if MACOS:
+        since = max(since, numbers(MAC_SINCE))
+    return None not in found and since <= min(found) and max(found) <= version(plugin)
 
 
 def sessions():
