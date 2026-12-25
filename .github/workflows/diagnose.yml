@@ -1,0 +1,26 @@
+name: diagnose (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  caches:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Where does Apple's Python keep compiled code?
+        run: |
+          PY=/Library/Developer/CommandLineTools/usr/bin/python3
+          env | grep -i '^PYTHON' || echo "no PYTHON variables"
+          try() {
+            echo "== $1, HOME=$HOME"; mkdir -p "$1/pkg"; echo 'x = 1' > "$1/pkg/__init__.py"; echo 'y = 1' > "$1/pkg/mod.py"
+            printf '%s\n' 'import importlib.util, sys' 'sys.path.insert(0, sys.argv[1])' 'import pkg.mod' \
+              'print("prefix", sys.pycache_prefix, "dont_write", sys.dont_write_bytecode)' \
+              'print("expected", pkg.mod.__cached__)' > "$1/run.py"
+            "$PY" -I "$1/run.py" "$1"; "$PY" -I -v "$1/run.py" "$1" 2>&1 | grep -i 'pkg' | head -12
+            find "$1" "$HOME/Library/Caches/com.apple.python" -name 'mod*.pyc' 2>/dev/null || true
+          }
+          T=$(cd "$(mktemp -d)" && pwd -P)
+          try "$T/a"
+          (mkdir -p "$T/home"; export HOME="$T/home"; try "$T/b"; find "$T/home" | head)
+          mkdir -p "$HOME/probe-c"; try "$HOME/probe-c"
