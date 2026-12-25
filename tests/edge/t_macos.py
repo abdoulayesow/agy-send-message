@@ -206,6 +206,10 @@ check("mac lookups: arguments of an ended process, or of a number another user g
       got == [("error", "ProcessLookupError", errno.ESRCH)] * 3, got)
 
 # ---- all processes, and lists that don't fit
+use(pids=b"")
+got = outcome(m.mac_own_processes)
+check("mac lookups: a user without processes has an empty list, not an unknown one", got == [], got)
+
 use(pids=struct.pack("4i", 12, 0, 13, 14))
 got = [m.mac_own_processes()]
 for answer in (errno.EPERM, b"\1\0\0\0\1"):
@@ -258,6 +262,15 @@ check("mac lookups: loading the plugin, the guard and the listener don't load ct
 
 
 # ---- the real system
+def patched_uid(uid, action):
+    real = os.getuid
+    os.getuid = lambda: uid
+    try:
+        return action()
+    finally:
+        os.getuid = real
+
+
 def real_mac():
     m.MAC_LIB = None
     got = m.mac_process_info(os.getpid()), m.mac_working_folder(os.getpid()), m.mac_arguments(os.getpid())
@@ -277,6 +290,12 @@ def real_mac():
           got[0][:2] == ("agy", os.getpid()) and got[1] == {ME} and got[2] == [os.fsencode(a) for a in sleeper], got)
     got = m.mac_process_info(p.pid), outcome(m.mac_arguments, p.pid)
     check("macOS: an ended process counts as ended", got[0] is None and got[1][1] == "ProcessLookupError", got)
+    got = patched_uid(UID + 12345, lambda: outcome(m.mac_own_processes))
+    check("macOS: a user without processes has an empty list", got == [], got)
+    closed = os.open(MINE, os.O_RDONLY)
+    os.close(closed)
+    got = outcome(m.mac_file, os.getpid(), closed)
+    check("macOS: a descriptor closed meanwhile is skipped, not an error", got is None, got)
 
 
 if sys.platform == "darwin":

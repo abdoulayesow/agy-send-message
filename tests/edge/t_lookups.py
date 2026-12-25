@@ -87,22 +87,25 @@ session.agy_pid = os.getpid()
 session.register()
 drop(ME, 2)
 NEW = open(os.path.join(m.PRESENCE, OTHER + ".lock"), "w")
-# The lookup of one open file, which each system has its own way: (holder, name, this file's answer, "closed meanwhile").
+# The system's lookup of one open file, which each system has its own way: (holder, name, is the answer about the older
+# lock's file, what "closed meanwhile" raises). Replaced below the code that handles the error, or it isn't tested.
 if sys.platform == "darwin":
     st = os.stat(OLD.name)
-    PER_FILE = (m, "mac_file", m.mac_file_id(st.st_dev, st.st_ino), OSError(errno.EBADF, "closed"))
+    OLDER = m.mac_file_id(st.st_dev, st.st_ino)
+    PER_FILE = (m, "mac_ask", lambda name, raw: name == "proc_pidfdinfo" and m.mac_decode_file(raw) == OLDER,
+                OSError(errno.EBADF, "closed"))
 else:
-    PER_FILE = (os, "readlink", OLD.name, FileNotFoundError(2, "closed"))
-HOLDER, LOOKUP, OLDER, CLOSED = PER_FILE
+    PER_FILE = (os, "readlink", lambda path, target: target == OLD.name, FileNotFoundError(2, "closed"))
+HOLDER, LOOKUP, IS_OLDER, CLOSED = PER_FILE
 
 
 def all_but_one(error):
     """The per-file lookup as if the older lock's file gave this error."""
     real = getattr(HOLDER, LOOKUP)
 
-    def answer(*args, **kwargs):
-        found = real(*args, **kwargs)
-        if found == OLDER:
+    def answer(first, *args, **kwargs):
+        found = real(first, *args, **kwargs)
+        if IS_OLDER(first, found):
             raise error
         return found
     return answer

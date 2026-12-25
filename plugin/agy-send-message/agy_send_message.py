@@ -25,7 +25,8 @@ def load_commands():
     try:
         return import_from(folder)
     except (Exception, SystemExit):  # maybe only Python's cache of the compiled code: a full disk can cut it short
-        shutil.rmtree(os.path.join(folder, "__pycache__"), ignore_errors=True)
+        cached = importlib.util.cache_from_source(os.path.join(folder, "__init__.py"))  # Apple's Python keeps it elsewhere
+        shutil.rmtree(os.path.dirname(cached), ignore_errors=True)
         for name in [name for name in sys.modules if name.split(".")[0] == PACKAGE]:
             del sys.modules[name]  # a module that did load may come from the same bad cache
         sys.pycache_prefix, sys.dont_write_bytecode = os.devnull, True  # read the source, also if that wasn't allowed

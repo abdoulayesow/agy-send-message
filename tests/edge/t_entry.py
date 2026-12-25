@@ -16,6 +16,7 @@ HOOKS = ("session-start", "turn-start", "stop")
 def fresh():
     """A new copy of the plugin whose message folder is private, too."""
     shutil.rmtree(FOLDER, ignore_errors=True)
+    shutil.rmtree(CACHES, ignore_errors=True)  # they may be elsewhere, and would outlive the copy
     shutil.copytree(PLUGIN, FOLDER, ignore=shutil.ignore_patterns("__pycache__"))
     path, real = os.path.join(CODE, "base.py"), 'ROOT = f"/tmp/agy-send-message-{os.getuid()}"'
     with open(path) as f:
@@ -26,10 +27,10 @@ def fresh():
         f.write(text.replace(real, f"ROOT = {MESSAGES!r}"))
 
 
-def run(*args, stdin="", entry=ENTRY, cwd="/", as_agy=False, **env):
+def run(*args, stdin="", entry=ENTRY, cwd="/", as_agy=False, options=(), **env):
     if entry == ENTRY and args and args[0] in ("mcp", "wait"):  # without a folder: install.sh would take it for a session
         entry, cwd = os.path.basename(ENTRY), FOLDER
-    cmd = [sys.executable, "-I", entry, *args]
+    cmd = [sys.executable, *options, "-I", entry, *args]
     if as_agy:  # the hooks look for an agy among their parents
         cmd = under_agy(m.ROOT) + cmd
     env = dict({k: v for k, v in os.environ.items() if k != "ANTIGRAVITY_CONVERSATION_ID"}, HOME=HOME, **env)
@@ -55,6 +56,17 @@ def server_info(**kw):
 
 os.makedirs(os.path.join(HOME, ".config"))
 os.makedirs(os.path.join(HOME, ".gemini", "antigravity-cli"))
+
+
+def cache_folder(*options):
+    """Where the Python that runs the entry keeps the package's caches: Apple's keeps them outside the plugin folder."""
+    code = "import importlib.util, os, sys; print(os.path.dirname(importlib.util.cache_from_source(sys.argv[1])))"
+    source = os.path.join(os.path.realpath(CODE), "__init__.py")
+    return subprocess.run([sys.executable, *options, "-I", "-c", code, source], env=dict(os.environ, HOME=HOME),
+                          capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+
+
+CACHES = cache_folder()
 fresh()
 
 # ---- healthy
@@ -105,20 +117,29 @@ check("entry: loads its own package, not an installed one of that name", "PLANTE
 MODULES = sorted(name[:-3] for name in os.listdir(os.path.join(PLUGIN, "msgcode")) if name.endswith(".py") and name != "__init__.py")
 
 
-def cache_of(module):
-    return glob.glob(os.path.join(CODE, "__pycache__", module + ".*.pyc"))
+def cache_of(module, folder=CACHES):
+    return glob.glob(os.path.join(folder, module + ".*.pyc"))
 
 
-fresh()
-run("guard", stdin=request("ls"))
-got = {}
-for module in MODULES:
-    [cache] = cache_of(module)
-    size = os.path.getsize(cache)
-    os.truncate(cache, size // 2)
-    answers = [decision(request(c)) for c in (WAIT, WAIT + " > f")]
-    got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module)] == [size]
+def cut_off_caches(modules, folder=CACHES, **how):
+    """{module: after its cache was cut in half, the guard still answers right and the cache is whole again}."""
+    fresh()
+    run("guard", stdin=request("ls"), **how)
+    got = {}
+    for module in modules:
+        [cache] = cache_of(module, folder)
+        size = os.path.getsize(cache)
+        os.truncate(cache, size // 2)
+        answers = [decision(request(c), **how) for c in (WAIT, WAIT + " > f")]
+        got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module, folder)] == [size]
+    return got
+
+
+got = cut_off_caches(MODULES)
 check("entry: a cut-off cache file is replaced, the plugin goes on working", got and all(got.values()), got)
+elsewhere = ("-X", "pycache_prefix=" + os.path.join(m.ROOT, "caches"))
+got = cut_off_caches(["base"], cache_folder(*elsewhere), options=elsewhere)
+check("entry: a cut-off cache outside the plugin folder is replaced too", got == {"base": True}, got)
 
 fresh()
 run("guard", stdin=request("ls"))
@@ -134,7 +155,7 @@ got = [decision(request(c)) for c in (WAIT, WAIT + " > f")]
 check("entry: a cache that doesn't match its source is replaced at once", got == ["", "deny"], got)
 
 if os.getuid():  # root may write anyway
-    folders = (os.path.join(CODE, "__pycache__"), CODE)
+    folders = (CACHES, CODE)
     for module in MODULES:
         os.truncate(cache_of(module)[0], 100)
     for folder in folders:

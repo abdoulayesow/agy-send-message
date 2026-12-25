@@ -130,6 +130,7 @@ damaged plugin: the message server ends with the reason
 damaged plugin: the same if any one module is missing or cut short
 entry: loads its own package, not an installed one of that name
 entry: a cut-off cache file is replaced, the plugin goes on working
+entry: a cut-off cache outside the plugin folder is replaced too
 damaged plugin: the guard denies even if the reason can't be logged
 entry: a cache that doesn't match its source is replaced at once
 entry: the same in a plugin folder that can't be written
@@ -186,6 +187,7 @@ mac lookups: the working folder is read; a short or empty answer is an error
 mac lookups: only the counted arguments are returned, never the environment behind them
 mac lookups: arguments cut short or a failing call are unknown
 mac lookups: arguments of an ended process, or of a number another user got, are those of an ended one
+mac lookups: a user without processes has an empty list, not an unknown one
 mac lookups: this user's processes are listed; a failing call or half an entry is an error
 mac lookups: a full buffer is asked for again, larger
 mac lookups: a list that never fits is an error, not a part of it
@@ -196,3 +198,5 @@ macOS: own name, parent, owner, folder and arguments are right
 macOS: another user's process is answered, with its owner
 macOS: a process called agy is found as agy, with the lock it holds
 macOS: an ended process counts as ended
+macOS: a user without processes has an empty list
+macOS: a descriptor closed meanwhile is skipped, not an error

@@ -45,12 +45,15 @@ def mac_error(code):
     return OSError(code or errno.EIO, os.strerror(code or errno.EIO))  # a failure without a reason is unknown, too
 
 
-def mac_ask(name, *args, size):
-    """What this function of the library wrote into a buffer of this size."""
+def mac_ask(name, *args, size, can_be_empty=False):
+    """What this function of the library wrote into a buffer of this size. Nothing written and no errno is unknown,
+    unless an empty answer is possible."""
     ctypes, library = mac_library()
     buffer = ctypes.create_string_buffer(size)
     ctypes.set_errno(0)
     got = getattr(library, name)(*args, buffer, size)
+    if can_be_empty and got == 0 and not ctypes.get_errno():
+        return b""
     if not 0 < got <= size:
         raise mac_error(ctypes.get_errno())
     return buffer.raw[:got]
@@ -187,7 +190,8 @@ def mac_arguments(pid):
 
 
 def mac_own_processes():
-    raw = mac_whole(lambda size: mac_ask("proc_listpids", BY_UID, os.getuid(), size=size), MAC_LIST_BYTES)
+    raw = mac_whole(lambda size: mac_ask("proc_listpids", BY_UID, os.getuid(), size=size, can_be_empty=True),
+                    MAC_LIST_BYTES)  # a user without processes has none
     if len(raw) % PID_BYTES:
         raise mac_error(errno.EIO)
     return [pid for pid, in struct.iter_unpack("i", raw) if pid > 0]
