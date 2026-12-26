@@ -117,21 +117,37 @@ check("entry: loads its own package, not an installed one of that name", "PLANTE
 MODULES = sorted(name[:-3] for name in os.listdir(os.path.join(PLUGIN, "msgcode")) if name.endswith(".py") and name != "__init__.py")
 
 
+def saves_caches(*options):
+    """Apple's Python doesn't save compiled code by itself, but it uses what is there."""
+    code = "import sys; print(sys.dont_write_bytecode)"
+    return subprocess.run([sys.executable, *options, "-I", "-c", code], capture_output=True, text=True, timeout=20,
+                          check=True).stdout.strip() == "False"
+
+
+def make_caches(options=()):
+    fresh()
+    subprocess.run([sys.executable, *options, "-I", "-m", "compileall", "-q", os.path.realpath(CODE)], timeout=60, check=True,
+                   env=dict(os.environ, HOME=HOME))
+
+
 def cache_of(module, folder=CACHES):
     return glob.glob(os.path.join(folder, module + ".*.pyc"))
 
 
 def cut_off_caches(modules, folder=CACHES, **how):
-    """{module: after its cache was cut in half, the guard still answers right and the cache is whole again}."""
-    fresh()
-    run("guard", stdin=request("ls"), **how)
-    got = {}
+    """{module: after its cache was cut in half, the guard still answers right and the cache is whole again (or gone, if
+    this Python doesn't save any)}."""
+    options, got = how.get("options", ()), {}
+    make_caches(options)
+    is_saving = saves_caches(*options)
     for module in modules:
+        if not is_saving:
+            make_caches(options)
         [cache] = cache_of(module, folder)
         size = os.path.getsize(cache)
         os.truncate(cache, size // 2)
         answers = [decision(request(c), **how) for c in (WAIT, WAIT + " > f")]
-        got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module, folder)] == [size]
+        got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module, folder)] == [size] * is_saving
     return got
 
 
@@ -141,8 +157,11 @@ elsewhere = ("-X", "pycache_prefix=" + os.path.join(m.ROOT, "caches"))
 got = cut_off_caches(["base"], cache_folder(*elsewhere), options=elsewhere)
 check("entry: a cut-off cache outside the plugin folder is replaced too", got == {"base": True}, got)
 
-fresh()
-run("guard", stdin=request("ls"))
+without = ("-B",)  # like Apple's Python: saves no caches
+got = cut_off_caches(["base"], options=without)
+check("entry: a cut-off cache is removed by a Python that saves none", got == {"base": True}, got)
+
+make_caches()
 [cache] = cache_of("base")
 with open(os.path.join(CODE, "base.py")) as f:
     tree = ast.parse(f.read())
@@ -154,6 +173,7 @@ with open(cache, "r+b") as f:  # valid for Python, but not what the source says
 got = [decision(request(c)) for c in (WAIT, WAIT + " > f")]
 check("entry: a cache that doesn't match its source is replaced at once", got == ["", "deny"], got)
 
+make_caches()
 if os.getuid():  # root may write anyway
     folders = (CACHES, CODE)
     for module in MODULES:

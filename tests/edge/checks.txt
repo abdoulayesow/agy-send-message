@@ -131,6 +131,7 @@ damaged plugin: the same if any one module is missing or cut short
 entry: loads its own package, not an installed one of that name
 entry: a cut-off cache file is replaced, the plugin goes on working
 entry: a cut-off cache outside the plugin folder is replaced too
+entry: a cut-off cache is removed by a Python that saves none
 damaged plugin: the guard denies even if the reason can't be logged
 entry: a cache that doesn't match its source is replaced at once
 entry: the same in a plugin folder that can't be written
@@ -200,3 +201,4 @@ macOS: a process called agy is found as agy, with the lock it holds
 macOS: an ended process counts as ended
 macOS: a user without processes has an empty list
 macOS: a descriptor closed meanwhile is skipped, not an error
+the tool's text says to ask the user instead of sending to all
