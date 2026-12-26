@@ -1,6 +1,11 @@
 """Install script test with a stand-in `agy` and a temporary home folder. Run: python3 -I tests/test_install.py (a few seconds).
 Needs all agy sessions that use the plugin closed (the script looks at running processes)."""
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path += [HERE, os.path.join(HERE, "edge")]
+from install_systems import UNREADABLE, mac_checks, unreadable_checks  # noqa: E402
+from portable import under_agy, under_name  # noqa: E402
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 tmp = tempfile.mkdtemp(prefix="agy-install-test-")
@@ -84,8 +89,8 @@ def installed_files():
             for where, _, names in os.walk(INSTALLED) for name in names if not name.endswith(".pyc")}
 
 
-def open_session():
-    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "/x/agy_send_message.py", "mcp"])
+def open_session(program=(sys.executable, "-c", "import time; time.sleep(30)", "/x/agy_send_message.py", "mcp")):
+    process = subprocess.Popen(program)
     time.sleep(.5)
     return process
 
@@ -95,19 +100,28 @@ def close(process):
     process.wait()
 
 
-def uninstall():
-    env = dict(os.environ, HOME=home, PATH=os.path.join(tmp, "bin") + ":" + os.environ["PATH"])
+def uninstall(path=()):
+    env = dict(os.environ, HOME=home, PATH=":".join([*path, os.path.join(tmp, "bin"), os.environ["PATH"]]))
     p = subprocess.run(["sh", os.path.join(code, "scripts/uninstall.sh")], env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=30)
     return p.returncode, p.stdout + p.stderr
 
 
-def system_python(path):
-    """Point the copied installer at another "/usr/bin/python3" (only the copy: a real install has no such switch)."""
+def configure(**values):
+    """Change constants of the copied installer (only the copy: a real install has no such switch)."""
     with open(os.path.join(REPO, "scripts/deploy.py")) as f:
         text = f.read()
+    for name, value in values.items():
+        text, found = re.subn(rf"^{name} = .*$", lambda _: f"{name} = {value!r}", text, flags=re.M)
+        if found != 1:
+            raise SystemExit(f"can't set {name} in deploy.py")
     with open(os.path.join(code, "scripts/deploy.py"), "w") as f:
-        f.write(text.replace('SYSTEM = "/usr/bin/python3"', f"SYSTEM = {path!r}"))
+        f.write(text)
+
+
+def system_python(path):
+    """Point the copied installer at another "/usr/bin/python3" (and, on a Mac, at no other system Python)."""
+    configure(SYSTEM=path, MAC_PYTHONS=(path,))
 
 
 def refused(deploy, **kw):
@@ -127,6 +141,9 @@ def check(name, ok, detail=""):
 try:
     for sub in ("plugin", "scripts"):
         shutil.copytree(os.path.join(REPO, sub), os.path.join(code, sub))
+    with open(os.path.join(code, "plugin/agy-send-message/msgcode/processes.py"), "a") as f:
+        f.write(UNREADABLE)
+    configure(MAC_SINCE="0.0.0")  # on a Mac too: the checks up to the macOS ones are about the other rules
     script_path = os.path.join(code, "scripts/uninstall.sh")  # the real message folder doesn't depend on HOME
     with open(script_path) as f:
         text = f.read()
@@ -219,11 +236,14 @@ try:
     # Started by a process whose name isn't valid text, in a folder whose name holds a line break.
     odd = os.path.join(tmp, "odd\n  all closed")
     os.mkdir(odd)
-    start = ("import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(15, {!r}, 0, 0, 0); "
+    start = ("import subprocess, sys; "
              "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)', '/x/agy_send_message.py', 'mcp']); "
              "print(p.pid, flush=True); p.wait()")
-    for name, want in ((b"caf\xc3", "process {}"), (b"agy", "odd\\n  all closed (process")):
-        parent = subprocess.Popen([sys.executable, "-c", start.format(name)], cwd=odd, stdout=subprocess.PIPE, text=True)
+    cases = [(b"agy", under_agy(tmp), "odd\\n  all closed (process")]
+    if sys.platform == "linux":  # only there can a process take a name that isn't text
+        cases.insert(0, (b"caf\xc3", under_name(b"caf\xc3"), "process {}"))
+    for name, prefix, want in cases:
+        parent = subprocess.Popen([*prefix, sys.executable, "-c", start], cwd=odd, stdout=subprocess.PIPE, text=True)
         pid = parent.stdout.readline().strip()
         time.sleep(.3)
         rc, out = install()
@@ -247,6 +267,7 @@ try:
     rc, out = install()
     check("listed but the folder is gone: installed again", rc == 0 and commands()[3].endswith(" wait"), out)
 
+    unreadable_checks(sys.modules[__name__])
     os.makedirs(messages)
     busy = open_session()
     before = installed_files(), allow()
@@ -266,8 +287,8 @@ try:
     check("uninstall again: nothing left, no error", rc == 0 and not os.path.exists(config) and "nothing to uninstall" in out, out)
     # One Python for the installer and agy.
     sys.path.insert(0, os.path.join(REPO, "scripts"))
-    sys.dont_write_bytecode = True
     import deploy
+    deploy.MACOS = False  # these are about the choice on Linux; test_deploy.py has the one on macOS
     real = os.path.realpath(sys.executable)
     os.makedirs(os.path.join(tmp, "system"))
     system = os.path.join(tmp, "system/python3")
@@ -304,6 +325,8 @@ try:
     shutil.copy(os.path.join(REPO, "scripts/deploy.py"), os.path.join(code, "scripts/deploy.py"))
     rc, out = install("--maybe")
     check("unknown option refused", rc == 2 and "usage" in out, out)
+    rc, out = uninstall()
+    mac_checks(sys.modules[__name__])
 finally:
     shutil.rmtree(tmp)
 print("FAILED" if failed else "all passed")

@@ -1,5 +1,5 @@
 """The message server (MCP over stdio) that agy starts for each session, outside its sandbox."""
-import json, os, re, sys, threading, time
+import contextlib, json, os, re, sys, threading, time
 
 from .base import CONV_RE, MAX_AGE, VERSION, WAIT_CMD
 from .files import key_dir, open_dir, remove
@@ -7,6 +7,10 @@ from .inbox import confirm_read
 from .registry import records, registry_lock
 from .session import Session
 from .tools import TOOLS, argument_error
+
+
+NOT_AGY = ("Error: agy-send-message does not recognise the process that started its server as agy, so this session is not "
+           "registered and nothing was changed. Try once more; if it stays, tell your user (fix: restart agy).")
 
 
 def clean_leftovers():
@@ -31,13 +35,15 @@ def clean_leftovers():
 
 
 def keep_registered(session):
-    try:
-        clean_leftovers()
-    except (Exception, SystemExit):
-        pass
+    is_cleaned = False
     while True:
         try:
-            session.register()
+            if session.has_agy_parent():
+                if not is_cleaned:
+                    is_cleaned = True
+                    with contextlib.suppress(Exception, SystemExit):
+                        clean_leftovers()
+                session.register()
         except BaseException:  # never let the helper thread take the server down
             pass
         time.sleep(2)
@@ -90,7 +96,12 @@ def handle(session, req):
         fn, _, props = TOOLS.get(name, (None, None, None)) if isinstance(name, str) else (None, None, None)
         args = args if isinstance(args, dict) else {}
         try:
-            text = (argument_error(name, props, args) or fn(session, args)) if fn else "Error: unknown tool."
+            if not fn:
+                text = "Error: unknown tool."
+            elif not session.has_agy_parent():
+                text = NOT_AGY
+            else:
+                text = argument_error(name, props, args) or fn(session, args)
         except (Exception, SystemExit) as e:  # report as a tool error, don't crash the server
             text = f"Error: {e}"
         result = {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}

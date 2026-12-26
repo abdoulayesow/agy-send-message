@@ -4,6 +4,8 @@ from .base import BASE_COMPLETE
 from .files import FILES_COMPLETE
 from .settings import SETTINGS_COMPLETE
 from .signing import SIGNING_COMPLETE
+from .macos import MACOS_COMPLETE
+from .processes import PROCESSES_COMPLETE
 from .agy import AGY_COMPLETE
 from .inbox import INBOX_COMPLETE
 from .listener import LISTENER_COMPLETE, wait

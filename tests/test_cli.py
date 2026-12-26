@@ -1,6 +1,9 @@
 """The agy-send-message command: installed, version, update from a local git repository, settings.
-Temporary folders only, no network. Run: python3 -I tests/test_cli.py (a few seconds)"""
-import json, os, pty, shutil, signal, subprocess, sys, tempfile, time
+Temporary folders only, no network. Needs all agy sessions that use the plugin closed. Run: python3 -I tests/test_cli.py (a few seconds)"""
+import json, os, pty, re, shutil, signal, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "edge"))
+from portable import under_agy  # noqa: E402
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 tmp = tempfile.mkdtemp(prefix="agy-cli-test-")
@@ -17,9 +20,6 @@ P="$HOME/.gemini/config/plugins"
 [ "$2" = install ] && mkdir -p "$P" && cp -R "$3" "$P/"
 exit 0
 """
-# Runs a command as the child of a process named agy.
-AS_AGY = ("import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(15, b'agy', 0, 0, 0); "
-          "sys.exit(subprocess.run(sys.argv[1:]).returncode)")
 failed = 0
 
 
@@ -68,10 +68,10 @@ def release(version, inside=None, self_test=""):
     git("push", "--quiet", "origin", "v" + version)
 
 
-def run(*args, terminal=False, under_agy=False):
+def run(*args, terminal=False, as_agy=False):
     command = [COMMAND, *args]
-    if under_agy:
-        command = [sys.executable, "-I", "-c", AS_AGY] + command
+    if as_agy:
+        command = under_agy(tmp) + command
     master, slave = pty.openpty()
     try:
         p = subprocess.run(command, env=ENV, stdin=slave if terminal else subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
@@ -79,6 +79,18 @@ def run(*args, terminal=False, under_agy=False):
         os.close(master)
         os.close(slave)
     return p.returncode, p.stdout + p.stderr
+
+
+def git_on_mac(xcode_select):
+    """Would git open Apple's window: Apple's git on a Mac, another git there, the same path on Linux."""
+    tools = os.path.join(tmp, "tools")
+    write(os.path.join(tools, "xcode-select"), "#!/bin/sh\n" + xcode_select + "\n")
+    code = ("import runpy, sys; cli = runpy.run_path(sys.argv[1]); ask = cli['opens_apples_window']; got = []\n"
+            "for system, git in (('darwin', '/usr/bin/git'), ('darwin', '/opt/homebrew/bin/git'), ('linux', '/usr/bin/git')):\n"
+            "    sys.platform = system; got.append(ask(git))\nprint(got)")
+    p = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(work, "scripts/cli.py")], capture_output=True, text=True,
+                       env=dict(ENV, PATH=tools + ":" + ENV["PATH"]), timeout=20)
+    return tuple(json.loads(p.stdout.lower())) if p.returncode == 0 else p.stderr
 
 
 def installed():
@@ -103,6 +115,9 @@ try:
     write(COMMAND, "#!/bin/sh\necho mine\n")
     p = subprocess.run(["sh", os.path.join(work, "scripts/install.sh"), "--allow-tools"], env=ENV, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=60)
+    if p.returncode == 1 and "sessions are using the plugin" in p.stderr:
+        print("NOT RUN: close these first, then run this test again.\n" + p.stderr)
+        sys.exit(1)
     check("another program of that name is never overwritten, the plugin is installed", p.returncode == 0 and run()[1] == "mine\n"
           and "is another program" in p.stderr and installed() == "9.0.1", p)
     os.remove(COMMAND)
@@ -113,6 +128,13 @@ try:
     got = [run(*args) for args in ((), ("--help",), ("nonsense",), ("settings", "max_hops"))]
     check("usage", [rc for rc, _ in got] == [0, 0, 2, 2] and all("settings NAME VALUE" in out for _, out in got), got)
 
+    check("update on a Mac without developer tools: Apple's git is not run", git_on_mac("exit 2") == (True, False, False)
+          and git_on_mac("exit 0") == (False, False, False), (git_on_mac("exit 2"), git_on_mac("exit 0")))
+    code = ("import runpy, sys; cli = runpy.run_path(sys.argv[1]); shared = cli['update'].__globals__\n"
+            "shared['opens_apples_window'] = lambda git: True; shared['newest_tag'] = lambda: sys.exit('git was run'); cli['update']()")
+    p = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(work, "scripts/cli.py")], env=ENV, capture_output=True,
+                       text=True, timeout=20)
+    check("update: stops before it runs such a git", p.returncode == 1 and "needs git" in p.stderr, p)
     rc, out = run("update")
     check("update: up to date", rc == 0 and "Checking for updates..." in out and "up to date (9.0.1)" in out, out)
     release("9.0.10")
@@ -173,10 +195,20 @@ try:
                                                         ("hops", "5"), ("messages_total", "1e3"))]
     check("settings: wrong names and values refused, file unchanged", all(rc == 1 for rc, _ in got) and "from 2 to 30" in got[0][1]
           and "There are: max_hops" in got[4][1] and saved() == {"reminder_minutes": 0}, got)
-    got = [run("settings", "max_hops", "30"), run("settings", "max_hops", "30", terminal=True, under_agy=True),
-           run("settings", under_agy=True)]
+    got = [run("settings", "max_hops", "30"), run("settings", "max_hops", "30", terminal=True, as_agy=True),
+           run("settings", as_agy=True)]
     check("settings: refused without a terminal and under agy", all(rc == 1 and "not for agents" in out for rc, out in got)
           and saved() == {"reminder_minutes": 0}, got)
+    with open(os.path.join(PLUGIN, "agy_send_message.py")) as f:
+        package = re.search(r'^PACKAGE = "(\w+)"$', f.read(), re.M).group(1)
+    processes = os.path.join(PLUGIN, package, "processes.py")
+    with open(processes) as f:
+        real = f.read()
+    write(processes, real + "\n\ndef process_info(pid):\n    raise PermissionError(13, 'not permitted')\n")
+    rc, out = run("settings", "max_hops", "30", terminal=True)
+    check("settings: refused when it can't tell whether an agent runs it", rc == 1 and "can't tell" in out and "Traceback" not in out
+          and saved() == {"reminder_minutes": 0}, out)
+    write(processes, real)
     write(os.path.join(CONFIG, "settings.json"), "{cut")
     rc, out = run("settings", "max_hops", "9", terminal=True)
     check("settings: a damaged file is replaced, and said so", rc == 0 and "was damaged" in out and saved() == {"max_hops": 9}, out)

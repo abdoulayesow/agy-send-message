@@ -189,6 +189,7 @@ def tool_set_name(session, args):
             if not claim_name(name, conv, session.agy_pid):
                 return f'Error: "{name}" is taken.'
             release_name(session.name, conv)
+            claim_name(name, conv, session.agy_pid)  # again: if only the case changed, macOS has one file for both names
             session.name = name
             write_record(conv, name, session.agy_pid)
     return f"You are now {name}."
@@ -200,12 +201,14 @@ TOOLS = {
                     "your last messages: waiting, read, expired, not read (session ended) or unknown; the list starts empty "
                     "after an agy restart and after /new.", {}),
     "send_message": (tool_send, "Send a message to another agy session (also how you reply). Arguments: to, message, "
-                     "no_reply (optional). Send file paths, not file contents (max 16,000 bytes). "
+                     "no_reply (optional). If you can't tell from list_agents which session is meant, ask your user "
+                     "instead of sending. Send file paths, not file contents (max 16,000 bytes). "
                      "Its answer wakes you through your message listener; "
                      "then call read_messages. If the receiver has the next step (review, merge, accept, answer), send a "
                      "normal message; set no_reply to true only for news nobody has to act on.",
-                     {"to": {"type": "string", "description": "Agent name (or id) from list_agents, or \"all\" for "
-                             "every other session"},
+                     {"to": {"type": "string", "description": "Agent name (or id) from list_agents. \"all\" wakes every "
+                             "other session: use it only if your user asked to reach all of them, never to find the "
+                             "right one"},
                       "message": {"type": "string"},
                       "no_reply": {"type": "boolean", "default": False, "description": "true only for news nobody has to "
                                    "act on: doesn't wake the receiver, which sees it at its next turn. If they have the "

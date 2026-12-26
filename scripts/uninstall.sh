@@ -4,7 +4,10 @@
 # plugin's guard.
 set -eu
 CDPATH= cd -- "$(dirname "$0")/.."
-sessions=$(python3 -I scripts/deploy.py sessions) && code=0 || code=$?
+. scripts/find-python.sh
+find_python || { echo "agy-send-message: not removed: needs a working Python 3.8+ (python3 on PATH; on macOS:" \
+  "xcode-select --install, or Homebrew's python)." >&2; exit 1; }
+sessions=$("$py" -I scripts/deploy.py sessions) && code=0 || code=$?
 if [ "$code" -ne 3 ]; then  # 3 = none
   [ "$code" -eq 0 ] || { echo "agy-send-message: not removed: can't check for open agy sessions." >&2; exit 1; }
   echo "agy-send-message: not removed: agy sessions are using the plugin:" >&2
@@ -12,14 +15,14 @@ if [ "$code" -ne 3 ]; then  # 3 = none
   echo "Close them, then run this again from a plain terminal." >&2
   exit 1
 fi
-python3 -I scripts/permissions.py remove  # first: no allowed command without the guard
+"$py" -I scripts/permissions.py remove  # first: no allowed command without the guard
 if agy plugin list 2>/dev/null | grep -qE '^- agy-send-message \('; then
   agy plugin uninstall agy-send-message
 else
   echo "agy-send-message plugin is not installed (nothing to uninstall)."
 fi
 rm -rf "$HOME/.gemini/config/plugins/agy-send-message" "/tmp/agy-send-message-$(id -u)"  # agy may leave files it didn't copy
-python3 -I scripts/deploy.py remove-command
+"$py" -I scripts/deploy.py remove-command
 config="$HOME/.config/agy-send-message"
 if [ -d "$config" ]; then
   find "$config/" -mindepth 1 -maxdepth 1 ! -name settings.json -exec rm -rf {} +

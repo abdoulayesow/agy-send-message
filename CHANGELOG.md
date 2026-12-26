@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 (2026-12-26)
+- **macOS**, on Macs with Apple's chip or Intel. The offline tests pass on both; tested with live agy
+  sessions on a Mac with Apple's chip ([results](docs/research/13-macos-and-send-to-all.md)).
+- **An agent that can't tell which session you mean asks you**, instead of sending to all of them. In live tests with 10 sessions, "tell the
+  session that works on colours ..." woke all 9 others with 0.9.0, 5 of 5 times; now nobody, 5 of 5 times
+  ([results](docs/research/13-macos-and-send-to-all.md)).
+- If the system can't say whether a session is still open, its name and messages are kept; before, it could count as ended.
+- Two open sessions can't have names that differ only in upper and lower case (`App`, `app`) when their disk ignores case, as on most Macs.
+- If the message server doesn't recognise the process that started it as agy, its tools say so and change nothing.
+- `agy-send-message settings` refuses when it can't tell whether an agent runs it.
+- The message format is unchanged. **Upgrading from 0.9.0**: `agy-send-message update`, sessions can stay open; restart them when it suits you.
+
 ## 0.9.0 (2026-12-23)
 - **Update while your agy sessions are open.** Sessions keep working on 0.8.0 until you restart them, and old and new ones can message each
   other. The guard hook is never missing during an update.

@@ -97,15 +97,16 @@ The sender remembers its last 20 messages in memory (gone after an agy restart; 
 | `sessions/<conv>.mail` | hash of the waiting messages last reminded of (Stop hook) |
 | `sessions/<conv>.turn` | hash of the waiting messages last announced at a turn's start (only if the listener command isn't allowed) |
 | `sessions/<conv>.read` | empty; `flock` held while messages are read and confirmed |
-| `names/<name>` | owner conversation id (claim, created exclusively) |
+| `names/<name>` | owner conversation id (claim, created exclusively). On a disk that ignores case, `App` and `app` are one claim |
 | `names.lock` | `flock` for claims and record changes (waits ≤ 5 s) |
 | `seen-<conv>.json` | `{id: time}` of delivered messages (kept 48 h; 24 h before 0.9.0) |
 | `settings.json` | the user's settings, see [Limits](#limits) |
 
 When a message server starts, it deletes `.nag`, `.mail`, `.turn`, `.read` and `seen-` files older than 24 h whose conversation has no session record.
 
-A session is live while `pid` is an `agy` process **and** holds `~/.gemini/antigravity-cli/presence/<conv>.lock`.
-Its record is removed when the process is gone; its own server removes older conversations after `/new`.
+A session is live while `pid` is an `agy` process of this user **and** holds `~/.gemini/antigravity-cli/presence/<conv>.lock`.
+Its record is removed when the process is gone; its own server removes older conversations after `/new`. If the system can't tell, the
+session isn't listed and nothing is removed.
 
 ## Limits
 
@@ -133,3 +134,8 @@ agy); plugin MCP servers and hooks start as children of a process named `agy`;
 their fields (`conversationId`, `invocationNum`, `toolCall.args.CommandLine`, `terminationReason`, `continuationActive`) and answers
 (`injectSteps`, `deny`, `continue`); `permissions.allow` entries `command(…)` match as prefixes, per part of a combined
 command.
+
+On macOS (checked with agy 1.6.4, macOS 26 on an Apple chip): a finished background command wakes the idle agent;
+sandboxed commands can read `/tmp` but not `~/.config`, and can't run `ps`; each `agy` process holds exactly one presence lock open
+and is the direct parent of its message servers. With 0.10.0 the
+`PreToolUse` hook blocked a changed listener command. Not checked there: `permissions.allow` entries, the transcript.

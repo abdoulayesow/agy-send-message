@@ -113,3 +113,6 @@ got_peer = read(peer, {})
 check("send to all reaches the other session, not self",
       r.startswith("Sent to agy-b") and [x["text"] for x in delivered(got_peer)] == ["hello all"]
       and not os.listdir(os.path.join(m.ROOT, "inbox", ME)), r + got_peer)
+_, about, takes = m.TOOLS["send_message"]
+check("the tool's text says to ask the user instead of sending to all", "ask your user" in about
+      and "only if your user asked" in takes["to"]["description"], (about, takes["to"]))

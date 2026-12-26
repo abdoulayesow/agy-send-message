@@ -42,7 +42,7 @@ check("list of delivered messages can't be saved: delivered once, inbox empty, n
       len(delivered(full[0])) == 1 and full[1].startswith("No messages.") and not os.listdir(a_inbox)
       and not [f for f in os.listdir(m.KEY_DIR) if f.endswith(".tmp")], full)
 signed(A, 814, from_conv=B, text="disk full, log too")
-full = server(A, a.agy_pid, 2, env=FULL + "sys.stderr = open('/dev/full', 'w'); ")
+full = server(A, a.agy_pid, 2, env=FULL + "from portable import unwritable; sys.stderr = open(unwritable(), 'w'); ")
 check("... also when the error can't be logged: server goes on", len(full) == 2 and len(delivered(full[0])) == 1
       and full[1].startswith("No messages.") and not os.listdir(a_inbox), full)
 os.mkdir(os.path.join(a_inbox, "1700005000.000000-0000abcd.json"))

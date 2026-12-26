@@ -2,6 +2,7 @@
 
 The checks are in edge/t_<topic>.py. Each topic runs in its own process with its own temporary folder (never
 /tmp/agy-send-message-<uid>). A check that is missing, new or double compared with edge/checks.txt fails the run.
+"macOS: " checks run on a Mac only. A Mac without a C compiler may skip checks that need one ("SKIPPED ..."), GitHub may not.
 """
 import os, re, shutil, signal, subprocess, sys, tempfile, time
 from collections import Counter
@@ -12,6 +13,9 @@ TOPIC_SECONDS = 120  # a topic that takes longer is stopped
 POLL_SECONDS = 0.05
 # The topic's own folder is the only one added to the path: -I leaves it out.
 START = "import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name='__main__')"
+IS_MAC = sys.platform == "darwin"
+MAC_ONLY = "macOS: "  # a check name that starts so is run, and expected, on a Mac only
+SKIP_LINE = re.compile(r"^SKIPPED (.*)$", re.M)
 CHECK_LINE = re.compile(r"^(PASS|FAIL) (.*?)(?:  \(.*)?$")
 
 
@@ -76,9 +80,20 @@ def find_problems(outcomes, seen, expected, is_complete):
     problems += [f"used twice: {name}" for name, count in seen.items() if count > 1]
     problems += [f"twice in checks.txt: {name}" for name, count in expected.items() if count > 1]
     problems += [f"not in checks.txt: {name}" for name in seen if name not in expected]
+    if not IS_MAC:
+        problems += [f"not a Mac: {name}" for name in seen if name.startswith(MAC_ONLY)]
+    left_out = [name for _, output, _ in outcomes for name in SKIP_LINE.findall(output)]
+    if not IS_MAC or os.environ.get("CI"):
+        problems += [f"skipped: {name}" for name in left_out]
     if is_complete:
-        problems += [f"missing: {name}" for name in expected if name not in seen]
+        left_out += skipped(expected)
+        problems += [f"missing: {name}" for name in expected if name not in seen and name not in left_out]
     return problems
+
+
+def skipped(expected):
+    """The check names this system doesn't run."""
+    return [] if IS_MAC else [name for name in expected if name.startswith(MAC_ONLY)]
 
 
 def read_checks(output):
@@ -109,6 +124,8 @@ def main(chosen, edge=EDGE, seconds=TOPIC_SECONDS):
         print(output, end="")
         checks += read_checks(output)
     problems = find_problems(outcomes, Counter(name for _, name in checks), expected, names == known)
+    for name in skipped(expected) if names == known else []:
+        print(f"skipped, macOS only: {name}")  # not "NOT RUN": check.sh would call a failed run incomplete
     for problem in problems:
         print(f"PROBLEM {problem}")
     passed = sum(result == "PASS" for result, _ in checks)

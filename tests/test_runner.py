@@ -33,14 +33,24 @@ def last(out):
 
 
 def is_alive(pid):
-    try:
-        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+    # `ps` rather than /proc, which not every system has. No line: no such process. Z: ended, only not yet reaped.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE, universal_newlines=True,
+                           timeout=10).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 ONE, TWO = "print('PASS one')\n", "print('PASS two')\n"
+
+running, ended = subprocess.Popen(["sleep", "60"]), subprocess.Popen(["sleep", "0"])  # `ended` is not reaped: a zombie
+limit = time.time() + 10
+while is_alive(ended.pid) and time.time() < limit:
+    time.sleep(0.05)
+got = is_alive(running.pid), is_alive(ended.pid)
+running.kill()
+running.wait()
+ended.wait()
+check("alive: a running process yes, a zombie and a reaped one no",
+      got == (True, False) and not is_alive(running.pid), got)
 
 code, out = run({"a": "import time; time.sleep(0.5)\n" + ONE, "b": TWO}, ["one", "two"])
 check("all as expected: exit 0, N/N passed, output in a fixed order",
@@ -62,6 +72,32 @@ for what, (topics, expected, named) in broken.items():
     problem = "\n".join(x for x in out.splitlines() if not x.startswith("PASS "))
     check(f"{what}: fails and is named", code == 1 and named in problem
           and not test_edge.is_success_line(last(out)), out)
+
+is_mac, both = test_edge.IS_MAC, ["one", "macOS: two"]
+test_edge.IS_MAC = False
+code, out = run({"a": ONE}, both)
+check("a macOS check elsewhere: not expected, named as skipped, not counted as passed",
+      code == 0 and last(out) == "1/1 passed" and "skipped, macOS only: macOS: two" in out.splitlines(), out)
+code, out = run({"a": ONE + "print('PASS macOS: two')"}, both)
+check("a macOS check that reports elsewhere fails the run", code == 1 and "not a Mac: macOS: two" in out, out)
+test_edge.IS_MAC = True
+code, out = run({"a": ONE}, both)
+check("a macOS check missing on a Mac fails the run", code == 1 and "missing: macOS: two" in out, out)
+ci = os.environ.pop("CI", None)
+skips = {"a": ONE + "print('SKIPPED macOS: two')"}
+code, out = run(skips, both)
+check("a check skipped on a Mac without a compiler is named and not counted", code == 0 and last(out) == "1/1 passed"
+      and "SKIPPED macOS: two" in out.splitlines(), out)
+os.environ["CI"] = "true"
+code, out = run(skips, both)
+check("a check skipped on GitHub fails the run", code == 1 and "skipped: macOS: two" in out, out)
+del os.environ["CI"]
+test_edge.IS_MAC = False
+code, out = run({"a": ONE + "print('SKIPPED two')"}, ["one", "two"])
+check("a check skipped on another system fails the run", code == 1 and "skipped: two" in out, out)
+if ci is not None:
+    os.environ["CI"] = ci
+test_edge.IS_MAC = is_mac
 
 start = time.time()
 hang = ("import subprocess, time\np = subprocess.Popen(['sleep', '60'])\nprint('PASS one', flush=True)\n"

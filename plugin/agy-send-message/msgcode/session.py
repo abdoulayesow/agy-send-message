@@ -1,10 +1,11 @@
 """This agy session, as its message server sees it: conversation, name, hop counts."""
 import os, threading, time
 
-from .base import CONV_RE, HOP_TTL, PRESENCE, ROOT, clean_name
+from .base import HOP_TTL, PRESENCE, ROOT, clean_name
 from .files import key_dir
 from .signing import load_key
-from .agy import last_user_input
+from .processes import open_locks, working_folder
+from .agy import last_user_input, pid_alive
 from .registry import claim_name, forget, name_owner, records, registry_lock, write_record
 
 
@@ -21,6 +22,10 @@ class Session:
         self.conv = None
         self.lock = threading.RLock()
         self.clear_hops()
+
+    def has_agy_parent(self):
+        """False also if that can't be told: then nothing is registered or deleted."""
+        return pid_alive(self.agy_pid) is True
 
     def clear_hops(self, conv=None):
         self.hop_conv = conv  # conversation these counts belong to
@@ -56,28 +61,22 @@ class Session:
         return load_key()  # not cached: if the key file is replaced, all sessions switch to the new key at once
 
     def conversation(self):
-        """Active conversation id: the presence lock the agy process holds open."""
+        """Active conversation id: the presence lock the agy process holds open. None also if that can't be told
+        for every one of its files: a newer lock could be among the unread ones."""
         found = []
         try:
-            for fd in os.listdir(f"/proc/{self.agy_pid}/fd"):
+            for conv in open_locks(self.agy_pid):
                 try:
-                    target = os.readlink(f"/proc/{self.agy_pid}/fd/{fd}")
-                except OSError:
+                    found.append((os.stat(os.path.join(PRESENCE, f"{conv}.lock")).st_mtime, conv))
+                except FileNotFoundError:
                     continue
-                if os.path.dirname(target) == PRESENCE and target.endswith(".lock"):
-                    conv = os.path.basename(target)[:-5]
-                    if CONV_RE.match(conv):
-                        try:
-                            found.append((os.stat(target).st_mtime, conv))
-                        except OSError:
-                            continue
         except OSError:
-            pass
+            return None
         return max(found)[1] if found else None
 
     def cwd(self):
         try:
-            return os.readlink(f"/proc/{self.agy_pid}/cwd")
+            return working_folder(self.agy_pid)
         except OSError:
             return os.getcwd()
 

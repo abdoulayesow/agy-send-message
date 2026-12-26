@@ -13,6 +13,7 @@ import deploy  # noqa: E402
 
 tmp = tempfile.mkdtemp(prefix="agy-deploy-test-")
 tempfile.tempdir = tmp  # staged copies, too
+deploy.MACOS = False  # each system's rules are checked by name, on any system
 failed = 0
 
 # 0.8.0 was one file without a package.
@@ -103,6 +104,77 @@ def complete(folder, version):
     left = [path for path in deploy.files_in(folder) if path.endswith(deploy.NEW)]
     return whole(guard(folder, " > x"), version) and guard(folder) == "" and not left \
         and '.'.join(map(str, deploy.version(folder) or ())) == version
+
+
+def stand_in(path, body):
+    """A program in the temporary folder."""
+    path = os.path.join(tmp, "mac", path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body + "\n")
+    os.chmod(path, 0o755)
+    return path
+
+
+def picked(pythons, path, system="/none"):
+    """What `pick` writes in on macOS, or why it refuses."""
+    deploy.MACOS, deploy.MAC_PYTHONS = True, tuple(pythons)
+    try:
+        return deploy.pick(system=system, path=path)
+    except SystemExit as e:
+        return str(e)
+    finally:
+        deploy.MACOS = False
+
+
+def mac_choice():
+    runs = f'exec "{PYTHON}" "$@"'
+    clt, brew, local = (stand_in(f"{d}/python3", runs) for d in ("clt", "brew", "local"))
+    shim = os.path.dirname(stand_in("shim/python3", runs))
+    got = []
+    for gone in (None, clt, brew, local):
+        if gone:
+            os.remove(gone)
+        got.append(picked((clt, brew, local), shim))
+    check("macOS: command line tools, then Homebrew's links, then python3 on PATH", got == [clt, brew, local, PYTHON], got)
+    keg = stand_in("python@3.13/python3", runs)
+    os.symlink(keg, brew)
+    got = [picked((keg, brew), shim), picked((), os.path.dirname(stand_in("odd/python3", f"echo '{keg}'")))]
+    check("macOS: a path with @ is passed over, a link to it is written in unresolved", got[0] == brew
+          and "interpreter" in got[1] and "brew link" in got[1], got)
+
+    ran = os.path.join(tmp, "mac", "stub-ran")
+    stub = stand_in("usr/python3", f'echo x >> "{ran}"; {runs}')
+    other = os.path.join(tmp, "mac", "python3")
+    os.symlink(stub, other)  # the same file under another name
+    tools = stand_in("tools/xcode-select", "exit 2")
+    before = os.environ["PATH"]
+    os.environ["PATH"] = os.path.dirname(tools) + ":" + before
+    try:
+        got = picked((other,), os.path.dirname(stub), system=stub)
+        check("macOS without developer tools: /usr/bin/python3 is never run", "3.8" in got and not os.path.exists(ran), got)
+        stand_in("tools/xcode-select", "exit 0")
+        got = picked((), os.path.dirname(stub), system=stub)
+        check("macOS with developer tools: /usr/bin/python3 is asked, the real Python written in", got == PYTHON
+              and os.path.exists(ran), got)
+        got = picked((), os.path.dirname(stand_in("own/python3", f"echo '{stub}'")), system=stub)
+        itself = os.path.join(tmp, "mac", "itself", "python3")
+        stand_in("itself/python3", f"echo '{itself}'")
+        got = got, picked((), os.path.dirname(itself), system=itself)
+        check("macOS: /usr/bin/python3 itself is never written in", got[0] == PYTHON and "needs Python 3.8+" in got[1], got)
+        got = picked((), os.path.dirname(stand_in("old/python3", "exit 1")), system=stub)
+        check("macOS with developer tools: a broken python3 on PATH doesn't hide the one of the tools", got == PYTHON, got)
+        os.environ["PATH"] = os.path.join(tmp, "nothing here")
+        os.remove(ran)
+        got = deploy.opens_apples_window(stub, stub)
+        check("macOS without xcode-select: /usr/bin/python3 is not trusted", got is True and not os.path.exists(ran), got)
+    finally:
+        os.environ["PATH"] = before
+    with open(os.path.join(SCRIPTS, "find-python.sh")) as f:
+        text = f.read()
+    listed = text[text.index("for py in"):]
+    places = [listed.find(python) for python in deploy.MAC_PYTHONS]
+    check("macOS: find-python.sh tries the same Pythons in the same order", -1 not in places and places == sorted(places), places)
 
 
 def stop_everywhere(case):
@@ -248,6 +320,18 @@ try:
         got[text] = deploy.keeps_sessions(second, folder)
     check("sessions may stay open only from 0.8.0 on and not for a downgrade",
           [k for k, v in got.items() if v] == ["0.8.0", "9.0.1", "9.0.2"], got)
+
+    got = {}
+    for mac in (False, True):
+        deploy.MACOS = mac
+        for text in ("0.8.0", "0.9.0", "0.10.0", "9.0.1"):
+            with open(plugin_json, "w") as f:
+                json.dump({"version": text}, f)
+            got[mac, text] = deploy.keeps_sessions(second, folder)
+    deploy.MACOS = False
+    check("on macOS sessions may stay open only from 0.10.0 on, on Linux from 0.8.0 as before",
+          [k for k, v in got.items() if not v] == [(True, "0.8.0"), (True, "0.9.0")], got)
+    mac_choice()
 finally:
     shutil.rmtree(tmp)
 print("FAILED" if failed else "all passed")

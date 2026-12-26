@@ -30,7 +30,7 @@ got = read(peer, {})
 check("reader skips a junk message and delivers the next", [x["text"] for x in delivered(got)] == ["after junk"]
       and "1 message(s) rejected" in got, got[-300:])
 # Planted non-files where the listener writes its heartbeat: moved aside, listener keeps working.
-os.symlink("/etc/hostname", os.path.join(m.ROOT, "agents", ME + ".listen"))
+os.symlink("/etc/hosts", os.path.join(m.ROOT, "agents", ME + ".listen"))
 signed(ME, 10, text="still works")
 p = child("m.wait()", conv=ME)
 check("planted heartbeat link: listener still announces mail", "1 new message(s)" in p.stdout

@@ -2,6 +2,7 @@
 import ast, glob, json, marshal, os, shutil, subprocess, sys, time
 
 from common import ME, PLUGIN, check, m
+from portable import has_agy, under_agy, unwritable
 
 HOME = os.path.join(m.ROOT, "home")
 FOLDER = os.path.join(HOME, "plugins", "agy-send-message")
@@ -10,14 +11,12 @@ CODE = os.path.join(FOLDER, "msgcode")
 MESSAGES = os.path.join(HOME, "messages")
 WAIT = f"{os.path.realpath(sys.executable)} -I {ENTRY} wait"
 HOOKS = ("session-start", "turn-start", "stop")
-# Runs a command as the child of a process named agy: the hooks look for one.
-AS_AGY = ("import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(15, b'agy', 0, 0, 0); "
-          "sys.exit(subprocess.run(sys.argv[1:]).returncode)")
 
 
 def fresh():
     """A new copy of the plugin whose message folder is private, too."""
     shutil.rmtree(FOLDER, ignore_errors=True)
+    shutil.rmtree(CACHES, ignore_errors=True)  # they may be elsewhere, and would outlive the copy
     shutil.copytree(PLUGIN, FOLDER, ignore=shutil.ignore_patterns("__pycache__"))
     path, real = os.path.join(CODE, "base.py"), 'ROOT = f"/tmp/agy-send-message-{os.getuid()}"'
     with open(path) as f:
@@ -28,12 +27,12 @@ def fresh():
         f.write(text.replace(real, f"ROOT = {MESSAGES!r}"))
 
 
-def run(*args, stdin="", entry=ENTRY, cwd="/", under_agy=False, **env):
+def run(*args, stdin="", entry=ENTRY, cwd="/", as_agy=False, options=(), **env):
     if entry == ENTRY and args and args[0] in ("mcp", "wait"):  # without a folder: install.sh would take it for a session
         entry, cwd = os.path.basename(ENTRY), FOLDER
-    cmd = [sys.executable, "-I", entry, *args]
-    if under_agy:
-        cmd = [sys.executable, "-I", "-c", AS_AGY] + cmd
+    cmd = [sys.executable, *options, "-I", entry, *args]
+    if as_agy:  # the hooks look for an agy among their parents
+        cmd = under_agy(m.ROOT) + cmd
     env = dict({k: v for k, v in os.environ.items() if k != "ANTIGRAVITY_CONVERSATION_ID"}, HOME=HOME, **env)
     return subprocess.run(cmd, input=stdin, cwd=cwd, env=env, capture_output=True, text=True, timeout=20)
 
@@ -57,7 +56,28 @@ def server_info(**kw):
 
 os.makedirs(os.path.join(HOME, ".config"))
 os.makedirs(os.path.join(HOME, ".gemini", "antigravity-cli"))
+
+
+def cache_folder(*options):
+    """Where the Python that runs the entry keeps the package's caches: Apple's keeps them outside the plugin folder."""
+    code = "import importlib.util, os, sys; print(os.path.dirname(importlib.util.cache_from_source(sys.argv[1])))"
+    source = os.path.join(os.path.realpath(CODE), "__init__.py")
+    return subprocess.run([sys.executable, *options, "-I", "-c", code, source], env=dict(os.environ, HOME=HOME),
+                          capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+
+
+CACHES = cache_folder()
 fresh()
+HAS_AGY = has_agy(m.ROOT)
+
+
+def check_hooks(name, ok, detail):
+    """A check of hooks that look for an agy among their parents."""
+    if HAS_AGY:
+        check(name, ok, detail)
+    else:
+        print(f"SKIPPED {name}")
+
 
 # ---- healthy
 info = server_info()
@@ -70,8 +90,8 @@ open(os.path.join(MESSAGES, "inbox", ME, f"{time.time() - 300:.6f}-0000000a.json
 with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
     json.dump({"permissions": {"allow": [f"command({WAIT})"]}}, f)
 event = json.dumps({"conversationId": ME, "invocationNum": 0, "terminationReason": "NO_TOOL_CALL"})
-got = [run(hook, stdin=event, under_agy=True).stdout for hook in HOOKS]
-check("entry: the start, turn and stop hooks answer", WAIT in got[0] and "1 message(s)" in got[1] and WAIT in got[2], got)
+got = [run(hook, stdin=event, as_agy=True).stdout for hook in HOOKS] if HAS_AGY else [""] * 3
+check_hooks("entry: the start, turn and stop hooks answer", WAIT in got[0] and "1 message(s)" in got[1] and WAIT in got[2], got)
 p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
 check("entry: the listener announces a waiting message", "1 new message(s)" in p.stdout and p.returncode == 0, p)
 got = [run(*args) for args in ((), ("nonsense",))]
@@ -107,23 +127,51 @@ check("entry: loads its own package, not an installed one of that name", "PLANTE
 MODULES = sorted(name[:-3] for name in os.listdir(os.path.join(PLUGIN, "msgcode")) if name.endswith(".py") and name != "__init__.py")
 
 
-def cache_of(module):
-    return glob.glob(os.path.join(CODE, "__pycache__", module + ".*.pyc"))
+def saves_caches(*options):
+    """Apple's Python doesn't save compiled code by itself, but it uses what is there."""
+    code = "import sys; print(sys.dont_write_bytecode)"
+    return subprocess.run([sys.executable, *options, "-I", "-c", code], capture_output=True, text=True, timeout=20,
+                          check=True).stdout.strip() == "False"
 
 
-fresh()
-run("guard", stdin=request("ls"))
-got = {}
-for module in MODULES:
-    [cache] = cache_of(module)
-    size = os.path.getsize(cache)
-    os.truncate(cache, size // 2)
-    answers = [decision(request(c)) for c in (WAIT, WAIT + " > f")]
-    got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module)] == [size]
+def make_caches(options=()):
+    fresh()
+    subprocess.run([sys.executable, *options, "-I", "-m", "compileall", "-q", os.path.realpath(CODE)], timeout=60, check=True,
+                   env=dict(os.environ, HOME=HOME))
+
+
+def cache_of(module, folder=CACHES):
+    return glob.glob(os.path.join(folder, module + ".*.pyc"))
+
+
+def cut_off_caches(modules, folder=CACHES, **how):
+    """{module: after its cache was cut in half, the guard still answers right and the cache is whole again (or gone, if
+    this Python doesn't save any)}."""
+    options, got = how.get("options", ()), {}
+    make_caches(options)
+    is_saving = saves_caches(*options)
+    for module in modules:
+        if not is_saving:
+            make_caches(options)
+        [cache] = cache_of(module, folder)
+        size = os.path.getsize(cache)
+        os.truncate(cache, size // 2)
+        answers = [decision(request(c), **how) for c in (WAIT, WAIT + " > f")]
+        got[module] = answers == ["", "deny"] and [os.path.getsize(path) for path in cache_of(module, folder)] == [size] * is_saving
+    return got
+
+
+got = cut_off_caches(MODULES)
 check("entry: a cut-off cache file is replaced, the plugin goes on working", got and all(got.values()), got)
+elsewhere = ("-X", "pycache_prefix=" + os.path.join(m.ROOT, "caches"))
+got = cut_off_caches(["base"], cache_folder(*elsewhere), options=elsewhere)
+check("entry: a cut-off cache outside the plugin folder is replaced too", got == {"base": True}, got)
 
-fresh()
-run("guard", stdin=request("ls"))
+without = ("-B",)  # like Apple's Python: saves no caches
+got = cut_off_caches(["base"], options=without)
+check("entry: a cut-off cache is removed by a Python that saves none", got == {"base": True}, got)
+
+make_caches()
 [cache] = cache_of("base")
 with open(os.path.join(CODE, "base.py")) as f:
     tree = ast.parse(f.read())
@@ -135,8 +183,9 @@ with open(cache, "r+b") as f:  # valid for Python, but not what the source says
 got = [decision(request(c)) for c in (WAIT, WAIT + " > f")]
 check("entry: a cache that doesn't match its source is replaced at once", got == ["", "deny"], got)
 
+make_caches()
 if os.getuid():  # root may write anyway
-    folders = (os.path.join(CODE, "__pycache__"), CODE)
+    folders = (CACHES, CODE)
     for module in MODULES:
         os.truncate(cache_of(module)[0], 100)
     for folder in folders:
@@ -195,7 +244,7 @@ for kind, damage in DAMAGE.items():
     p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
     listeners[kind] = p.returncode == 0 and p.stdout.count("\n") == 1 and "Do not restart the listener" in p.stdout \
         and "Traceback" not in p.stderr
-    answers = [run(hook, stdin=event, under_agy=True) for hook in HOOKS]
+    answers = [run(hook, stdin=event, as_agy=HAS_AGY) for hook in HOOKS]
     hooks[kind] = all(p.returncode == 0 and not p.stdout and "damaged" in p.stderr for p in answers)
     p = run("mcp")
     servers[kind] = p.returncode == 1 and not p.stdout and "damaged" in p.stderr
@@ -217,9 +266,10 @@ check("damaged plugin: the same if any one module is missing or cut short", got 
 
 fresh()
 write_app("def broken(:\n")
-got = []
-for stderr in ("2>/dev/full", "2>&-"):
-    got.append(subprocess.run(["sh", "-c", f'"$0" -I "$1" guard {stderr}', sys.executable, ENTRY], input=DENIED[1],
-                              stdout=subprocess.PIPE, text=True, timeout=20, env=dict(os.environ, HOME=HOME)))
+got, full = [], unwritable()
+for redirect, stderr in (("", full), ("2>&-", None)):
+    got.append(subprocess.run(["sh", "-c", f'"$0" -I "$1" guard {redirect}', sys.executable, ENTRY], input=DENIED[1],
+                              stdout=subprocess.PIPE, stderr=stderr, text=True, timeout=20, env=dict(os.environ, HOME=HOME)))
+os.close(full)
 check("damaged plugin: the guard denies even if the reason can't be logged",
       all(p.returncode == 0 and p.stdout.startswith('{"decision": "deny"') for p in got), got)
