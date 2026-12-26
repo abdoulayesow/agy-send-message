@@ -116,7 +116,8 @@ def mac_decode_folder(raw):
 
 def mac_decode_arguments(raw):
     """The arguments from KERN_PROCARGS2: their count, the program's path, zeros, the arguments, then the environment,
-    which is never split off or returned."""
+    which is never split off. Known limit: an empty first argument looks like padding, and one entry of the environment
+    then counts as an argument; callers only compare arguments, they never show them."""
     try:
         count = struct.unpack_from("i", raw)[0]
         rest = raw[4:]

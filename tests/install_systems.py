@@ -1,6 +1,6 @@
 """Part of test_install.py: how install.sh and uninstall.sh treat other systems and processes that can't be read.
 `t` is that test's module, with its temporary folders and helpers."""
-import os, sys
+import os, pty, subprocess, sys
 
 # Appended to the copied plugin: the process named in the environment can't be read, as protected ones on macOS.
 UNREADABLE = """
@@ -56,6 +56,20 @@ def mac_copy(t):
     return programs, ours[0], stub, os.path.join(mac, "stub-ran")
 
 
+def answer_no(t, path):
+    """What install.sh shows a user who has a terminal and answers no."""
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"n\n")
+        env = dict(os.environ, HOME=t.home, TMPDIR=t.stages, PATH=":".join([*path, os.path.join(t.tmp, "bin"), os.environ["PATH"]]))
+        p = subprocess.run(["sh", os.path.join(t.code, "scripts/install.sh")], env=env, stdin=slave, capture_output=True, text=True,
+                           timeout=30)
+    finally:
+        os.close(master)
+        os.close(slave)
+    return p.returncode, p.stdout + p.stderr
+
+
 def mac_checks(t):
     real = os.path.realpath(sys.executable)
     programs, clt, stub, stub_ran = mac_copy(t)
@@ -85,6 +99,13 @@ def mac_checks(t):
     t.check("macOS with developer tools only: /usr/bin/python3 helps, the real Python is written in", ok, f"{out} {t.commands()}")
     rc, out = t.uninstall(path=path)
     t.check("macOS with developer tools only: uninstall works", rc == 0 and not os.path.exists(t.INSTALLED), out)
+    t.script("mac/clt/python3", f'[ "$2" = -c ] && exec "{real}" -I -c "import sys; sys.version_info = (3, 7, 9); $3"; exit 1')
+    results = [t.install(path=path), t.uninstall(path=path), answer_no(t, path), t.uninstall(path=path)]
+    t.check("macOS: who is asked about approvals hears that the guard is untested there, with and without a terminal",
+            all(rc == 0 for rc, _ in results) and all("no is safer for now" in results[i][1] for i in (0, 2))
+            and "Ask the user" in results[0][1] and "Allow? [y/N]" in results[2][1], results)
+    results = [t.install("--allow-tools", path=path), t.uninstall(path=path)]
+    t.check("macOS: a Python older than 3.8 is passed over", all(rc == 0 for rc, _ in results), results)
 
     other = os.path.dirname(t.script("other/uname", "echo FreeBSD"))
     results = [t.install(path=[other]), t.uninstall(path=[other])]

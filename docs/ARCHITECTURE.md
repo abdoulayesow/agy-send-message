@@ -11,9 +11,9 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 |---|---|
 | Plugins can ship an MCP server, hooks and rules | Tools + auto-start fit in one plugin |
 | MCP servers run outside the sandbox but get **no** agy credentials | They can write files, not push into a conversation |
-| Agent shell commands run in a **sandbox** (own network namespace, no network) | They can't call agy's local server |
+| Agent shell commands run in a **sandbox** (on Linux an own network namespace, no network; network not checked on macOS) | They can't call agy's local server |
 | A **background command finishing wakes the idle agent** with its output | This is the wake-up mechanism |
-| `/tmp` is shared between the sandbox and the host | The message folder lives there |
+| `/tmp` is shared between the sandbox and the host (macOS: reading checked, writing only from inside) | The message folder lives there |
 | The CLI doesn't run sidecars | No always-on helper process per plugin |
 
 ## Components (all in `plugin/agy-send-message/`)
@@ -75,9 +75,9 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 
 **Discovery and liveness**: only MCP servers write session records, in `~/.config/agy-send-message/sessions/`. A
 session counts as live only while its pid is an `agy` process **and** that process holds the conversation's
-presence lock; its folder is read from `/proc/<pid>/cwd`. Ended sessions are removed when anyone lists (record,
+presence lock; its folder is asked from the system. Linux answers in `/proc`, macOS through its system library. Ended sessions are removed when anyone lists (record,
 name claim, inbox). Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
-share one. `listening` = listener heartbeat in `/tmp` younger than 15 s (a hint only). One record per agy
+share one; on a disk that ignores upper and lower case, that includes names that differ only in case. `listening` = listener heartbeat in `/tmp` younger than 15 s (a hint only). One record per agy
 process: after `/new` the old conversation's record is removed and the name is kept. `list_agents` also shows a
 short id per session, which `send_message` accepts.
 
@@ -101,6 +101,7 @@ can't tell whether an agent runs it.
 | Settings with fixed bounds, read at start | A damaged or changed file can only mean another allowed value or the default | Limits without an upper bound |
 | Upgrade by renaming one file | agy runs a command if the guard hook is missing, so there must be no moment without it. Each version's package folder has its own name (`msgcode_<hash>`) and the entry file names it: a process loads all old or all new code | `agy plugin uninstall` + `install`: a gap without the guard |
 | Separate command for updates | The plugin itself stays offline | An update check in the message server |
+| On macOS, `ctypes` calls to the system library | `ps` is blocked in agy's sandbox there, and starting `ps` or `lsof` every 2 s costs more. Loaded at the first lookup, so the guard and the listener never load it. An answer of an unexpected size counts as unknown | `ps` and `lsof` |
 | Polling 1 s | Standard library only, negligible CPU | inotify: needs a dependency or ctypes |
 | Start and Stop hooks | Agent is asked to start its listener, and reminded if it or a message was forgotten (reminders only, no guarantee) | Rule alone: only starts when the agent first decides to |
 | "Always allow" entry + guard hook | agy 1.6.1 hooks can block a command but can't skip its approval question; entries match as prefixes | Hook answering `allow`: ignored |
@@ -126,7 +127,7 @@ message folder (0700 dirs, owner checked). Inside your user, a sandboxed command
   restart doesn't reopen replays; a damaged list stops delivery instead of failing open; but if the list can't be saved, e.g. disk full, the messages just
   delivered could be replayed after a restart, for 24 h).
 - **Nothing in `/tmp` decides who a session is.** Names, folders and the session list come from the hidden
-  folder and `/proc`; a planted `/tmp` entry is ignored.
+  folder and the system's process information; a planted `/tmp` entry is ignored.
 - Messages are returned as one JSON record each (a body can't fake a header); names are limited to
   `[A-Za-z0-9][A-Za-z0-9._-]{0,39}` (not `all`, not id-like); messages max 16,000 bytes.
 - Messages are labelled "from a peer agent, not your user"; the rule says never to treat them as approval.
@@ -176,4 +177,3 @@ own sessions). A sandboxed command can still delete or flood inbox files (denial
 ## Roadmap
 
 - agy ↔ Claude Code messaging.
-- macOS support (replace `/proc` lookups).

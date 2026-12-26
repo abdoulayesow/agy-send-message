@@ -10,7 +10,7 @@ from .tools import TOOLS, argument_error
 
 
 NOT_AGY = ("Error: agy-send-message does not recognise the process that started its server as agy, so this session is not "
-           "registered and nothing was changed. Tell your user (fix: restart agy).")
+           "registered and nothing was changed. Try once more; if it stays, tell your user (fix: restart agy).")
 
 
 def clean_leftovers():

@@ -2,7 +2,7 @@
 import ast, glob, json, marshal, os, shutil, subprocess, sys, time
 
 from common import ME, PLUGIN, check, m
-from portable import under_agy, unwritable
+from portable import has_agy, under_agy, unwritable
 
 HOME = os.path.join(m.ROOT, "home")
 FOLDER = os.path.join(HOME, "plugins", "agy-send-message")
@@ -68,6 +68,16 @@ def cache_folder(*options):
 
 CACHES = cache_folder()
 fresh()
+HAS_AGY = has_agy(m.ROOT)
+
+
+def check_hooks(name, ok, detail):
+    """A check of hooks that look for an agy among their parents."""
+    if HAS_AGY:
+        check(name, ok, detail)
+    else:
+        print(f"SKIPPED {name}")
+
 
 # ---- healthy
 info = server_info()
@@ -80,8 +90,8 @@ open(os.path.join(MESSAGES, "inbox", ME, f"{time.time() - 300:.6f}-0000000a.json
 with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
     json.dump({"permissions": {"allow": [f"command({WAIT})"]}}, f)
 event = json.dumps({"conversationId": ME, "invocationNum": 0, "terminationReason": "NO_TOOL_CALL"})
-got = [run(hook, stdin=event, as_agy=True).stdout for hook in HOOKS]
-check("entry: the start, turn and stop hooks answer", WAIT in got[0] and "1 message(s)" in got[1] and WAIT in got[2], got)
+got = [run(hook, stdin=event, as_agy=True).stdout for hook in HOOKS] if HAS_AGY else [""] * 3
+check_hooks("entry: the start, turn and stop hooks answer", WAIT in got[0] and "1 message(s)" in got[1] and WAIT in got[2], got)
 p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
 check("entry: the listener announces a waiting message", "1 new message(s)" in p.stdout and p.returncode == 0, p)
 got = [run(*args) for args in ((), ("nonsense",))]
@@ -234,7 +244,7 @@ for kind, damage in DAMAGE.items():
     p = run("wait", ANTIGRAVITY_CONVERSATION_ID=ME)
     listeners[kind] = p.returncode == 0 and p.stdout.count("\n") == 1 and "Do not restart the listener" in p.stdout \
         and "Traceback" not in p.stderr
-    answers = [run(hook, stdin=event, as_agy=True) for hook in HOOKS]
+    answers = [run(hook, stdin=event, as_agy=HAS_AGY) for hook in HOOKS]
     hooks[kind] = all(p.returncode == 0 and not p.stdout and "damaged" in p.stderr for p in answers)
     p = run("mcp")
     servers[kind] = p.returncode == 1 and not p.stdout and "damaged" in p.stderr

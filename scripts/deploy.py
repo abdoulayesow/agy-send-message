@@ -60,8 +60,9 @@ def pick(system=None, path=None):
             return python
         refused = refused or python
     if refused:
+        hint = " On macOS: run `brew link python3` or `xcode-select --install`." if MACOS else ""
         raise SystemExit(f"agy-send-message: can't use the Python interpreter {refused!r}: its path must be a python3* "
-                         "file, without spaces or shell characters.")
+                         "file, without spaces, @ or shell characters." + hint)
     hint = " On macOS: run `xcode-select --install`, or install Homebrew's python." if MACOS else ""
     raise SystemExit("agy-send-message: needs Python 3.8+." + hint)
 
@@ -75,6 +76,10 @@ def usable_pythons(system, path):
     if found and not (MACOS and opens_apples_window(found, system)):
         real = probe(found)
         if real and not (MACOS and real == system):
+            yield real
+    if MACOS and not opens_apples_window(system, system):  # last in find-python.sh, too: Xcode's Python
+        real = probe(system)
+        if real and real != system:
             yield real
 
 

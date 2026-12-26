@@ -83,6 +83,20 @@ check("a macOS check that reports elsewhere fails the run", code == 1 and "not a
 test_edge.IS_MAC = True
 code, out = run({"a": ONE}, both)
 check("a macOS check missing on a Mac fails the run", code == 1 and "missing: macOS: two" in out, out)
+ci = os.environ.pop("CI", None)
+skips = {"a": ONE + "print('SKIPPED macOS: two')"}
+code, out = run(skips, both)
+check("a check skipped on a Mac without a compiler is named and not counted", code == 0 and last(out) == "1/1 passed"
+      and "SKIPPED macOS: two" in out.splitlines(), out)
+os.environ["CI"] = "true"
+code, out = run(skips, both)
+check("a check skipped on GitHub fails the run", code == 1 and "skipped: macOS: two" in out, out)
+del os.environ["CI"]
+test_edge.IS_MAC = False
+code, out = run({"a": ONE + "print('SKIPPED two')"}, ["one", "two"])
+check("a check skipped on another system fails the run", code == 1 and "skipped: two" in out, out)
+if ci is not None:
+    os.environ["CI"] = ci
 test_edge.IS_MAC = is_mac
 
 start = time.time()

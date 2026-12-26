@@ -2,7 +2,7 @@
 
 A lookup has three outcomes, and every function keeps them apart: the answer; the process ended; unknown (an OSError),
 on which callers delete nothing. A wrong "ended" would delete a session's name and messages."""
-import os, sys
+import errno, os, sys
 
 from .base import CONV_RE, PRESENCE
 from .macos import mac_arguments, mac_open_locks, mac_own_processes, mac_process_info, mac_working_folder
@@ -31,8 +31,10 @@ def open_locks(pid):
     for fd in os.listdir(f"/proc/{pid}/fd"):
         try:
             target = os.readlink(f"/proc/{pid}/fd/{fd}")
-        except FileNotFoundError:
-            continue  # closed while we were reading
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+                continue  # closed while we were reading, or a path longer than a lock's can be
+            raise
         conv, suffix = os.path.splitext(os.path.basename(target))
         if os.path.dirname(target) == PRESENCE and suffix == ".lock" and CONV_RE.match(conv):
             found.add(conv)

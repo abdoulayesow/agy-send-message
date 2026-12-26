@@ -53,6 +53,10 @@ if [ -z "$sessions" ]; then
 fi
 # An upgrade; after a first install it completes what agy copied.
 "$py" -I scripts/deploy.py switch "$staged" ${sessions:+--sessions-open}
+mac_warning() {
+  [ "$os" != Darwin ] ||
+    echo "On macOS it is not yet tested whether the plugin's guard blocks variations of the listener command: no is safer for now."
+}
 # Optional: let sessions send and receive without approval questions (4 message tools + the listener command).
 case "${1:-}" in
   --allow-tools) allow=y ;;
@@ -67,6 +71,7 @@ case "${1:-}" in
        echo "Let agy sessions send and receive messages without asking you each time? This allows the 4 message"
        echo "tools and the listener command. Where agy's terminal sandbox is unavailable (some Ubuntu setups),"
        echo "the listener then runs outside the sandbox; it only touches its own message folder."
+       mac_warning
        printf "Allow? [y/N] "
        read -r allow || allow=n
      else
@@ -78,7 +83,8 @@ case "$allow" in
      echo "Could not add the allow entries: agy will ask for approval. See the error above." >&2 ;;
   ask) echo "Not changing agy permissions: no terminal to ask the user. Ask the user whether agy sessions may" \
             "send and receive messages without approval questions (message tools + listener command); only if they say yes, run:" \
-            "python3 -I scripts/permissions.py add" >&2 ;;
+            "python3 -I scripts/permissions.py add" >&2
+       mac_warning >&2 ;;
   *) # "no" also takes back an earlier yes
      "$py" -I scripts/permissions.py remove || echo "Could not check agy permissions; look for agy-send-message" \
        "entries in ~/.gemini/antigravity-cli/settings.json yourself." >&2

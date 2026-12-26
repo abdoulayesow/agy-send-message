@@ -53,6 +53,20 @@ def compiled_agy(folder):
     return [program]
 
 
+def has_agy(folder):
+    """Whether under_agy works here. An install runs these tests too, and a Mac may have a Python but no C compiler: without
+    developer tools `cc` would only open Apple's window that asks to install them, so it isn't started then."""
+    if sys.platform == "linux":
+        return True
+    try:
+        subprocess.run(["xcode-select", "-p"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        compiled_agy(folder)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"no process called agy: {error}")
+        return False
+    return True
+
+
 def under_agy(folder):
     """Command prefix: what follows runs as the child of a process named agy."""
     return under_name(b"agy") if sys.platform == "linux" else compiled_agy(folder)

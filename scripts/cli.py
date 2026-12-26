@@ -74,6 +74,11 @@ def explained(text):
     return text
 
 
+def opens_apples_window(git):
+    """True if this git only asks to install Apple's developer tools: it is Apple's, and they are missing."""
+    return sys.platform == "darwin" and git == "/usr/bin/git" and run(["xcode-select", "-p"], NETWORK_SECONDS)[0] is None
+
+
 def newest_tag():
     out, error = run(["git", "ls-remote", "--tags", "--refs", REPO, "v*"], NETWORK_SECONDS)
     if out is None:
@@ -86,8 +91,9 @@ def newest_tag():
 def update():
     current = installed_version()
     print(f"Current version: {current}\nChecking for updates...", flush=True)
-    if not shutil.which("git"):
-        fail("needs git; nothing was changed.")
+    git = shutil.which("git")
+    if not git or opens_apples_window(git):
+        fail("needs git (on macOS: xcode-select --install); nothing was changed.")
     tag = newest_tag()
     new = tag.lstrip("v")
     if numbers(new) <= numbers(current):

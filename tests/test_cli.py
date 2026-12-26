@@ -81,6 +81,18 @@ def run(*args, terminal=False, as_agy=False):
     return p.returncode, p.stdout + p.stderr
 
 
+def git_on_mac(xcode_select):
+    """Would git open Apple's window: Apple's git on a Mac, another git there, the same path on Linux."""
+    tools = os.path.join(tmp, "tools")
+    write(os.path.join(tools, "xcode-select"), "#!/bin/sh\n" + xcode_select + "\n")
+    code = ("import runpy, sys; cli = runpy.run_path(sys.argv[1]); ask = cli['opens_apples_window']; got = []\n"
+            "for system, git in (('darwin', '/usr/bin/git'), ('darwin', '/opt/homebrew/bin/git'), ('linux', '/usr/bin/git')):\n"
+            "    sys.platform = system; got.append(ask(git))\nprint(got)")
+    p = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(work, "scripts/cli.py")], capture_output=True, text=True,
+                       env=dict(ENV, PATH=tools + ":" + ENV["PATH"]), timeout=20)
+    return tuple(json.loads(p.stdout.lower())) if p.returncode == 0 else p.stderr
+
+
 def installed():
     with open(os.path.join(PLUGIN, "plugin.json")) as f:
         return json.load(f)["version"]
@@ -116,6 +128,13 @@ try:
     got = [run(*args) for args in ((), ("--help",), ("nonsense",), ("settings", "max_hops"))]
     check("usage", [rc for rc, _ in got] == [0, 0, 2, 2] and all("settings NAME VALUE" in out for _, out in got), got)
 
+    check("update on a Mac without developer tools: Apple's git is not run", git_on_mac("exit 2") == (True, False, False)
+          and git_on_mac("exit 0") == (False, False, False), (git_on_mac("exit 2"), git_on_mac("exit 0")))
+    code = ("import runpy, sys; cli = runpy.run_path(sys.argv[1]); shared = cli['update'].__globals__\n"
+            "shared['opens_apples_window'] = lambda git: True; shared['newest_tag'] = lambda: sys.exit('git was run'); cli['update']()")
+    p = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(work, "scripts/cli.py")], env=ENV, capture_output=True,
+                       text=True, timeout=20)
+    check("update: stops before it runs such a git", p.returncode == 1 and "needs git" in p.stderr, p)
     rc, out = run("update")
     check("update: up to date", rc == 0 and "Checking for updates..." in out and "up to date (9.0.1)" in out, out)
     release("9.0.10")

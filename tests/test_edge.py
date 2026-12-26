@@ -2,7 +2,7 @@
 
 The checks are in edge/t_<topic>.py. Each topic runs in its own process with its own temporary folder (never
 /tmp/agy-send-message-<uid>). A check that is missing, new or double compared with edge/checks.txt fails the run.
-"macOS: " checks run on a Mac only.
+"macOS: " checks run on a Mac only. A Mac without a C compiler may skip checks that need one ("SKIPPED ..."), GitHub may not.
 """
 import os, re, shutil, signal, subprocess, sys, tempfile, time
 from collections import Counter
@@ -15,6 +15,7 @@ POLL_SECONDS = 0.05
 START = "import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name='__main__')"
 IS_MAC = sys.platform == "darwin"
 MAC_ONLY = "macOS: "  # a check name that starts so is run, and expected, on a Mac only
+SKIP_LINE = re.compile(r"^SKIPPED (.*)$", re.M)
 CHECK_LINE = re.compile(r"^(PASS|FAIL) (.*?)(?:  \(.*)?$")
 
 
@@ -81,8 +82,12 @@ def find_problems(outcomes, seen, expected, is_complete):
     problems += [f"not in checks.txt: {name}" for name in seen if name not in expected]
     if not IS_MAC:
         problems += [f"not a Mac: {name}" for name in seen if name.startswith(MAC_ONLY)]
+    left_out = [name for _, output, _ in outcomes for name in SKIP_LINE.findall(output)]
+    if not IS_MAC or os.environ.get("CI"):
+        problems += [f"skipped: {name}" for name in left_out]
     if is_complete:
-        problems += [f"missing: {name}" for name in expected if name not in seen and name not in skipped(expected)]
+        left_out += skipped(expected)
+        problems += [f"missing: {name}" for name in expected if name not in seen and name not in left_out]
     return problems
 
 

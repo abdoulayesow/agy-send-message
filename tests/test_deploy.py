@@ -141,7 +141,7 @@ def mac_choice():
     os.symlink(keg, brew)
     got = [picked((keg, brew), shim), picked((), os.path.dirname(stand_in("odd/python3", f"echo '{keg}'")))]
     check("macOS: a path with @ is passed over, a link to it is written in unresolved", got[0] == brew
-          and "interpreter" in got[1], got)
+          and "interpreter" in got[1] and "brew link" in got[1], got)
 
     ran = os.path.join(tmp, "mac", "stub-ran")
     stub = stand_in("usr/python3", f'echo x >> "{ran}"; {runs}')
@@ -158,9 +158,23 @@ def mac_choice():
         check("macOS with developer tools: /usr/bin/python3 is asked, the real Python written in", got == PYTHON
               and os.path.exists(ran), got)
         got = picked((), os.path.dirname(stand_in("own/python3", f"echo '{stub}'")), system=stub)
-        check("macOS: /usr/bin/python3 itself is never written in", "Python" in got, got)
+        itself = os.path.join(tmp, "mac", "itself", "python3")
+        stand_in("itself/python3", f"echo '{itself}'")
+        got = got, picked((), os.path.dirname(itself), system=itself)
+        check("macOS: /usr/bin/python3 itself is never written in", got[0] == PYTHON and "needs Python 3.8+" in got[1], got)
+        got = picked((), os.path.dirname(stand_in("old/python3", "exit 1")), system=stub)
+        check("macOS with developer tools: a broken python3 on PATH doesn't hide the one of the tools", got == PYTHON, got)
+        os.environ["PATH"] = os.path.join(tmp, "nothing here")
+        os.remove(ran)
+        got = deploy.opens_apples_window(stub, stub)
+        check("macOS without xcode-select: /usr/bin/python3 is not trusted", got is True and not os.path.exists(ran), got)
     finally:
         os.environ["PATH"] = before
+    with open(os.path.join(SCRIPTS, "find-python.sh")) as f:
+        text = f.read()
+    listed = text[text.index("for py in"):]
+    places = [listed.find(python) for python in deploy.MAC_PYTHONS]
+    check("macOS: find-python.sh tries the same Pythons in the same order", -1 not in places and places == sorted(places), places)
 
 
 def stop_everywhere(case):

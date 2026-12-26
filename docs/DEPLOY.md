@@ -6,10 +6,14 @@ prompt at the end.
 ## 1. Check the requirements
 
 ```sh
-uname -s            # Linux
-agy --version       # Antigravity CLI (tested with 1.6.1 to 1.6.3)
+uname -s            # Linux, or Darwin (macOS)
+agy --version       # Antigravity CLI (tested on Linux with 1.6.1 to 1.6.4)
 python3 --version   # 3.8 or newer (or /usr/bin/python3 is)
 ```
+
+**On a Mac** without a Python, the last command opens Apple's window that offers the command line tools: install them (also
+`xcode-select --install`), or Homebrew's Python. The plugin's offline tests pass on macOS 26 (Apple chip) and 15 (Intel); it is not yet
+tested there with live agy sessions.
 
 ## 2. Install
 
@@ -38,15 +42,21 @@ or `remove`. The entries:
 
 The last one is the listener (the plugin's Python and your home folder are filled in). agy treats it as a prefix, so the
 plugin also ships a guard hook that blocks commands that recognisably run its script with Python, other than the
-exact listener command (tested: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
+exact listener command (tested on Linux: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
 and keeps asking about the other part. If the guard hook times out (10 s) or can't start, agy lets the command
-through.
+through. **On macOS** it is not yet tested with agy whether the guard hook runs: answer no there for now (`--no-allow-tools`).
 
-The install writes one Python into the plugin and the entry: `/usr/bin/python3` if it is 3.8 or newer, else the
-real file behind `python3` on your `PATH` (not a pyenv shim). So agy and the installer can't end up with different
-ones.
+The install writes one Python into the plugin and the entry, so that agy and the installer can't end up with different ones. It takes
+the first of these that is 3.8 or newer:
 
-After a Python upgrade: nothing to do with `/usr/bin/python3`. With another Python (the entry names a file such as
+| System | Order |
+|---|---|
+| Linux | `/usr/bin/python3`; the real file behind `python3` on your `PATH` (not a pyenv shim) |
+| macOS | Apple's command line tools (`/Library/Developer/CommandLineTools/usr/bin/python3`); Homebrew (`/opt/homebrew/bin/python3`, then `/usr/local/bin/python3`); the real file behind `python3` on your `PATH`, if its path has no `@` (else `brew link python3`); the real file behind `/usr/bin/python3` (Xcode) |
+
+On macOS the entry above therefore starts with another path, and your home folder is `/Users/<you>`.
+
+After a Python upgrade: nothing to do with `/usr/bin/python3`, Apple's or Homebrew's path from the table. With another Python (the entry names a file such as
 `…/python3.12`), if that file is gone, run `./scripts/install.sh` again.
 
 Answering no also removes these entries if an earlier install added them. agy then asks before each tool the first time in each conversation, and before each start of the
@@ -59,7 +69,7 @@ protection off for this.
 
 On such a computer, agent commands run as your user: any command you approve could read the plugin's signing key and
 fake a sender. Rely on agy's approval questions there, not on the signatures. In auto mode on a computer where the sandbox works, the allowed listener still runs inside
-it (tested).
+it (tested on Linux).
 
 Don't use your home folder as an agy workspace: a session could then change the plugin's files, which run with
 your approval already given. For the same reason, don't approve an agent's edits in

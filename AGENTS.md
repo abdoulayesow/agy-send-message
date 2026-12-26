@@ -5,7 +5,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 
 ## Rules (always)
 
-1. Read everything that will run before running it: `scripts/install.sh` (it runs `tests/test_edge.py`,
+1. Read everything that will run before running it: `scripts/install.sh` (it reads `scripts/find-python.sh`, runs `tests/test_edge.py`,
    `scripts/deploy.py` and `scripts/permissions.py`, and installs `scripts/cli.py` as the command `agy-send-message`), and the plugin in `plugin/agy-send-message/`: `agy_send_message.py` (starts the
    code) and `msgcode/` (message server, listener, hooks), `hooks.json` (`SessionStart`, `PreInvocation`, `PreToolUse` guard and `Stop` hooks), `mcp_config.json`, `rules/AGENTS.md`
    (a rule loaded into every agy session).
@@ -13,6 +13,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
    messages without asking you each time?"* Tell them it allows the
    4 message tools and the listener command, and that the listener runs outside agy's sandbox where that sandbox is
    unavailable or not used. Otherwise use `--no-allow-tools`. Never decide this yourself.
+   On macOS also tell them: it is not yet tested there whether the guard blocks variations of the listener command, so no is safer for now.
 3. Change no other agy setting. Never approve an agy *sandbox bypass* prompt for this plugin yourself. The only
    command it needs is the listener command; if agy asks about it, the user decides.
 4. Don't start, stop or prompt the user's agy sessions. Tell the user to restart them.
@@ -22,7 +23,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 
 | Step | Command | Expected |
 |---|---|---|
-| 1. Check | `uname -s; agy --version; python3 --version` | `Linux`; agy present (tested 1.6.1 to 1.6.3); Python ≥ 3.8 |
+| 1. Check | `uname -s; agy --version; python3 --version` | `Linux` or `Darwin` (macOS); agy present (tested on Linux: 1.6.1 to 1.6.4); Python ≥ 3.8. On a Mac without developer tools, `python3` opens a window that asks to install them: the user decides |
 | 2. Get the code | `git clone https://github.com/abdoulayesow/agy-send-message.git && cd agy-send-message` (folder exists already: `cd agy-send-message && git pull`) | |
 | 3. Ask the user | the question in rule 2 | yes → `--allow-tools`, no → `--no-allow-tools` |
 | 4. Install | `./scripts/install.sh --allow-tools` (or `--no-allow-tools`) | ends with `Installed agy-send-message <version>. …` |
@@ -55,6 +56,9 @@ stay open from 0.8.0 on; from an older version (also the old name `agy-mail`, wh
 | Approval question for each message tool | installed with `--no-allow-tools` | With the user's yes: `python3 -I scripts/permissions.py add` |
 | agy asks about the listener command again | The allow entry and the plugin name different Pythons (session started before an upgrade, or an install from an older version) | Restart the session; if it still asks, with the user's yes: run the install again with `--allow-tools` |
 | `agy-send-message: … is damaged` from the command, or a plugin that can't load | incomplete or changed plugin files | Fresh clone, then `./scripts/install.sh` |
+| `does not recognise the process that started its server as agy` | the message server wasn't started by a process called `agy`, or the system didn't say | Restart that agy session; if it stays, report it with the agy version and the system |
+| `needs a working Python 3.8+` on a Mac | neither Apple's command line tools nor another Python was found | The user runs `xcode-select --install` or installs Homebrew's Python, then the install again |
+| `can't use the Python interpreter …` on a Mac | Homebrew's Python isn't linked: its real path has an `@` | The user runs `brew link python3` or `xcode-select --install`, then the install again |
 | `settings are for you, not for agents` | an agent ran `agy-send-message settings` | The user runs it in a terminal |
 | A session has no message tools at all, although `agy plugin list` shows the plugin | agy sometimes doesn't start plugin servers right after its own start (seen once with agy 1.6.2) | Restart that session |
 | A session doesn't react to messages | the agent didn't start its listener (hooks remind it, they can't force it) | In that session: "start your message listener", then "read your messages" |

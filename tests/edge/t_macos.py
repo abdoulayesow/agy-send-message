@@ -4,7 +4,7 @@ Checks named "macOS: ..." run on a Mac only; the runner expects them nowhere els
 import ctypes, errno, os, struct, subprocess, sys, types
 
 from common import HERE, ME, PLUGIN, check, m
-from portable import compiled_agy
+from portable import compiled_agy, has_agy
 
 OTHER = "22222222-0000-0000-0000-00000000000c"
 PID, UID = 4321, os.getuid()
@@ -279,15 +279,19 @@ def real_mac():
           and got[2][-1] == os.fsencode(sys.argv[-1]) and os.getpid() in m.mac_own_processes(), got)
     got = outcome(m.mac_process_info, 1)  # launchd, root's
     check("macOS: another user's process is answered, with its owner", got is not None and got[-1] == 0, got)
+    is_agy = has_agy(m.ROOT)
     with open(MINE, "r+b") as held:
         sleeper = [sys.executable, "-I", "-c", "import sys; sys.stdin.read()"]
-        p = subprocess.Popen(compiled_agy(m.ROOT) + sleeper, stdin=subprocess.PIPE, pass_fds=[held.fileno()])
+        p = subprocess.Popen((compiled_agy(m.ROOT) if is_agy else []) + sleeper, stdin=subprocess.PIPE, pass_fds=[held.fileno()])
         try:
             got = m.mac_process_info(p.pid), m.mac_open_locks(p.pid), m.mac_arguments(p.pid)[1:]
         finally:
             p.communicate(timeout=10)
-    check("macOS: a process called agy is found as agy, with the lock it holds",
-          got[0][:2] == ("agy", os.getpid()) and got[1] == {ME} and got[2] == [os.fsencode(a) for a in sleeper], got)
+    name = "macOS: a process called agy is found as agy, with the lock it holds"
+    if is_agy:
+        check(name, got[0][:2] == ("agy", os.getpid()) and got[1] == {ME} and got[2] == [os.fsencode(a) for a in sleeper], got)
+    else:
+        print(f"SKIPPED {name}")
     got = m.mac_process_info(p.pid), outcome(m.mac_arguments, p.pid)
     check("macOS: an ended process counts as ended", got[0] is None and got[1][1] == "ProcessLookupError", got)
     got = patched_uid(UID + 12345, lambda: outcome(m.mac_own_processes))

@@ -88,15 +88,17 @@ session.register()
 drop(ME, 2)
 NEW = open(os.path.join(m.PRESENCE, OTHER + ".lock"), "w")
 # The system's lookup of one open file, which each system has its own way: (holder, name, is the answer about the older
-# lock's file, what "closed meanwhile" raises). Replaced below the code that handles the error, or it isn't tested.
+# lock's file, what rules out that a file is a lock: closed meanwhile, on Linux also a path too long to read). Replaced
+# below the code that handles the error, or it isn't tested.
 if sys.platform == "darwin":
     st = os.stat(OLD.name)
     OLDER = m.mac_file_id(st.st_dev, st.st_ino)
     PER_FILE = (m, "mac_ask", lambda name, raw: name == "proc_pidfdinfo" and m.mac_decode_file(raw) == OLDER,
-                OSError(errno.EBADF, "closed"))
+                [OSError(errno.EBADF, "closed")])
 else:
-    PER_FILE = (os, "readlink", lambda path, target: target == OLD.name, FileNotFoundError(2, "closed"))
-HOLDER, LOOKUP, IS_OLDER, CLOSED = PER_FILE
+    PER_FILE = (os, "readlink", lambda path, target: target == OLD.name,
+                [FileNotFoundError(2, "closed"), OSError(errno.ENAMETOOLONG, "too long")])
+HOLDER, LOOKUP, IS_OLDER, NO_LOCK = PER_FILE
 
 
 def all_but_one(error):
@@ -116,8 +118,8 @@ got = patched(HOLDER, LOOKUP, all_but_one(PermissionError(13, "not permitted")),
 kept = all(map(os.path.exists, session_files(ME, name)))
 check("lookup: a half-read file list never switches the conversation", got is None and session.conv == ME and kept,
       (got, session.conv, kept))
-got = patched(HOLDER, LOOKUP, all_but_one(CLOSED), session.conversation)
-check("lookup: a file closed while reading is no error", got == OTHER, got)
+got = [patched(HOLDER, LOOKUP, all_but_one(error), session.conversation) for error in NO_LOCK]
+check("lookup: a file closed while reading, or one that can't be a lock, is no error", got == [OTHER] * len(NO_LOCK), got)
 OLD.close()
 NEW.close()
 

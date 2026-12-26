@@ -1,7 +1,7 @@
 """Settings, limits and name patterns that several modules use. Imports no other module of the package."""
 import json, os, re, sys
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 ROOT = f"/tmp/agy-send-message-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))

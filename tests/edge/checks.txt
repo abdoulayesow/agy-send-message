@@ -169,7 +169,7 @@ lookup error: the session is hidden from lists until the next good answer
 lookup: a missing process or another user's counts as ended
 lookup error: a Python or unnamed process that can't be read counts as a possibly open session, others don't
 lookup: a half-read file list never switches the conversation
-lookup: a file closed while reading is no error
+lookup: a file closed while reading, or one that can't be a lock, is no error
 unrecognised parent: the server registers and deletes nothing
 unrecognised parent: every tool says why
 a live session's name can't be taken in other letter case
