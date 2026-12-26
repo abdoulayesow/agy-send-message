@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.10.0 (not released yet)
-- **macOS**, on Macs with Apple's chip or Intel. The offline tests pass on both; not yet tested with live agy sessions on a Mac.
+## 0.10.0 (2026-12-26)
+- **macOS**, on Macs with Apple's chip or Intel. The offline tests pass on both; tested with live agy
+  sessions on a Mac with Apple's chip ([results](docs/research/13-macos-and-send-to-all.md)).
 - **An agent that can't tell which session you mean asks you**, instead of sending to all of them. In live tests with 10 sessions, "tell the
   session that works on colours ..." woke all 9 others with 0.9.0, 5 of 5 times; now nobody, 5 of 5 times
   ([results](docs/research/13-macos-and-send-to-all.md)).

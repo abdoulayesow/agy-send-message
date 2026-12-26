@@ -12,8 +12,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 2. Use `--allow-tools` **only** if the user explicitly said yes to: *"Let agy sessions send and receive
    messages without asking you each time?"* Tell them it allows the
    4 message tools and the listener command, and that the listener runs outside agy's sandbox where that sandbox is
-   unavailable or not used. Otherwise use `--no-allow-tools`. Never decide this yourself.
-   On macOS also tell them: it is not yet tested there whether the guard blocks variations of the listener command, so no is safer for now.
+   unavailable or not used. On macOS add that this setting itself is not yet tested there. Otherwise use `--no-allow-tools`. Never decide this yourself.
 3. Change no other agy setting. Never approve an agy *sandbox bypass* prompt for this plugin yourself. The only
    command it needs is the listener command; if agy asks about it, the user decides.
 4. Don't start, stop or prompt the user's agy sessions. Tell the user to restart them.
@@ -23,7 +22,7 @@ on a user's computer, or to **change this repository**. Humans: see [README.md](
 
 | Step | Command | Expected |
 |---|---|---|
-| 1. Check | `uname -s; agy --version; python3 --version` | `Linux` or `Darwin` (macOS); agy present (tested on Linux: 1.6.1 to 1.6.4); Python ≥ 3.8. On a Mac without developer tools, `python3` opens a window that asks to install them: the user decides |
+| 1. Check | `uname -s; agy --version; python3 --version` | `Linux` or `Darwin` (macOS); agy present (tested: 1.6.1 to 1.6.4 on Linux, 1.6.4 on macOS); Python ≥ 3.8. On a Mac without developer tools, `python3` opens a window that asks to install them: the user decides |
 | 2. Get the code | `git clone https://github.com/abdoulayesow/agy-send-message.git && cd agy-send-message` (folder exists already: `cd agy-send-message && git pull`) | |
 | 3. Ask the user | the question in rule 2 | yes → `--allow-tools`, no → `--no-allow-tools` |
 | 4. Install | `./scripts/install.sh --allow-tools` (or `--no-allow-tools`) | ends with `Installed agy-send-message <version>. …` |

@@ -2,7 +2,7 @@
 
   python3 -I permissions.py add      add 5 entries to ~/.gemini/antigravity-cli/settings.json: the 4 message tools and
                                      the listener command (agy matches it as a prefix; the plugin's guard hook blocks
-                                     variations of it, tested on Linux)
+                                     variations of it)
   python3 -I permissions.py add --keep-old   the same, but keep the listener entry of an older version, which open agy
                                      sessions still use
   python3 -I permissions.py remove   remove them (and entries left by older versions and the old agy-mail plugin)

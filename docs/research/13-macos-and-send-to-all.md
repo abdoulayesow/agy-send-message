@@ -19,7 +19,7 @@ Only texts changed: the rule and the description of `send_message`.
 Not tested: other models, long sessions, several sessions asking at once.
 
 ## macOS
-Checked on a Mac (macOS 26, Apple chip, agy 1.6.4), with another build of this plugin installed, not this version:
+Before the release, checked on a Mac (macOS 26, Apple chip, agy 1.6.4) with an older build of this plugin installed:
 
 | Check | Result |
 |---|---|
@@ -32,4 +32,16 @@ Checked on a Mac (macOS 26, Apple chip, agy 1.6.4), with another build of this p
 
 The offline tests, installer included, pass on GitHub's Macs with Apple's Python 3.9: macOS 26 (Apple chip) and 15 (Intel).
 
-Not tested: this version in live agy sessions on a Mac, its hooks and approval entries there, and Apple's Python inside agy's sandbox.
+Live on the same Mac with 0.10.0 (2026-12-26, Gemini, agy's auto mode, installed with `--no-allow-tools`), as reported by the agy session
+that recorded the test:
+
+| Test | Result |
+|---|---|
+| Old build (0.7.1) removed, 0.10.0 installed | Passed; all 5 allow entries of the old build gone |
+| Listeners start with Apple's Python, sessions see each other | Passed |
+| A message wakes an idle session, its answer wakes the sender | Passed, nobody typed |
+| Listener command with `> out.txt` added | Blocked by the guard hook, no file |
+| `/new` | The session stays listed once, with its name |
+| A session is closed | It leaves the list |
+
+Not tested on a Mac: with the allow entries set, outside auto mode, many sessions, long idle times, live sessions on an Intel Mac.

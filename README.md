@@ -23,7 +23,7 @@ sandboxed command can't fake a sender (see [Limits](#limits) for computers witho
 
 ## New in 0.10.0
 
-- **macOS**, on Macs with Apple's chip or Intel (offline tests pass on both; not yet tested with live agy sessions)
+- **macOS**, on Macs with Apple's chip or Intel (offline tests pass on both; tested with live agy sessions on Apple's chip)
 - **Your agent asks you** when it can't tell which session you mean, instead of sending to all of them
 
 All changes: [CHANGELOG.md](CHANGELOG.md). Coming from an older version: see **Update** below.
@@ -48,7 +48,7 @@ Then **restart your agy sessions**; each joins on its first prompt.
 | Requirement | |
 |---|---|
 | OS | Linux or macOS (Windows not supported yet) |
-| agy | Antigravity CLI, tested on Linux with **1.6.1** to **1.6.4** |
+| agy | Antigravity CLI, tested on Linux with **1.6.1** to **1.6.4**, on macOS with **1.6.4** |
 | Python | `python3` 3.8 or newer (nothing to `pip install`). On a Mac: Apple's command line tools (`xcode-select --install`) or Homebrew's Python |
 
 ## Use
@@ -143,7 +143,7 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
 python3 -I tests/test_edge.py     # offline; no agy needed, private temporary folder
 ```
 
-Live tests with agy sessions: [0.10.0 on Linux](docs/research/13-macos-and-send-to-all.md), [0.9.0](docs/research/12-upgrade-status-settings.md), [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),
+Live tests with agy sessions: [0.10.0](docs/research/13-macos-and-send-to-all.md), [0.9.0](docs/research/12-upgrade-status-settings.md), [0.8.0](docs/research/11-no-reply-needed.md), [0.7.2](docs/research/10-hop-limit-and-delivery.md),
 [up to 0.6.0](docs/research/07-signed-messages.md).
 Changes: [CHANGELOG.md](CHANGELOG.md).
 

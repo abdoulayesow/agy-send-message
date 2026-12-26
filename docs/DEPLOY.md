@@ -7,13 +7,13 @@ prompt at the end.
 
 ```sh
 uname -s            # Linux, or Darwin (macOS)
-agy --version       # Antigravity CLI (tested on Linux with 1.6.1 to 1.6.4)
+agy --version       # Antigravity CLI (tested: 1.6.1 to 1.6.4 on Linux, 1.6.4 on macOS)
 python3 --version   # 3.8 or newer (or /usr/bin/python3 is)
 ```
 
 **On a Mac** without a Python, the last command opens Apple's window that offers the command line tools: install them (also
-`xcode-select --install`), or Homebrew's Python. The plugin's offline tests pass on macOS 26 (Apple chip) and 15 (Intel); it is not yet
-tested there with live agy sessions.
+`xcode-select --install`), or Homebrew's Python. The plugin's offline tests pass on macOS 26 (Apple chip) and 15 (Intel); live
+agy sessions were tested on macOS 26 (Apple chip).
 
 ## 2. Install
 
@@ -42,9 +42,9 @@ or `remove`. The entries:
 
 The last one is the listener (the plugin's Python and your home folder are filled in). agy treats it as a prefix, so the
 plugin also ships a guard hook that blocks commands that recognisably run its script with Python, other than the
-exact listener command (tested on Linux: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
+exact listener command (tested on Linux and macOS: `… wait > some-file` is blocked). agy itself checks each part of a combined command (`… wait & other`)
 and keeps asking about the other part. If the guard hook times out (10 s) or can't start, agy lets the command
-through. **On macOS** it is not yet tested with agy whether the guard hook runs: answer no there for now (`--no-allow-tools`).
+through. On macOS the guard was tested only without these entries (`--no-allow-tools`).
 
 The install writes one Python into the plugin and the entry, so that agy and the installer can't end up with different ones. It takes
 the first of these that is 3.8 or newer:

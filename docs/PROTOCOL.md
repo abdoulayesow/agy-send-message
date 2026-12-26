@@ -135,6 +135,7 @@ their fields (`conversationId`, `invocationNum`, `toolCall.args.CommandLine`, `t
 (`injectSteps`, `deny`, `continue`); `permissions.allow` entries `command(…)` match as prefixes, per part of a combined
 command.
 
-On macOS (checked with agy 1.6.4, macOS 26 on an Apple chip, with another build of this plugin): a finished background command wakes the idle agent;
+On macOS (checked with agy 1.6.4, macOS 26 on an Apple chip): a finished background command wakes the idle agent;
 sandboxed commands can read `/tmp` but not `~/.config`, and can't run `ps`; each `agy` process holds exactly one presence lock open
-and is the direct parent of its message servers. Not checked there: hooks, `permissions.allow` entries, the transcript.
+and is the direct parent of its message servers. With 0.10.0 the
+`PreToolUse` hook blocked a changed listener command. Not checked there: `permissions.allow` entries, the transcript.

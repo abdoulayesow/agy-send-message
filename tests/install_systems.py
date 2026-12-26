@@ -101,9 +101,8 @@ def mac_checks(t):
     t.check("macOS with developer tools only: uninstall works", rc == 0 and not os.path.exists(t.INSTALLED), out)
     t.script("mac/clt/python3", f'[ "$2" = -c ] && exec "{real}" -I -c "import sys; sys.version_info = (3, 7, 9); $3"; exit 1')
     results = [t.install(path=path), t.uninstall(path=path), answer_no(t, path), t.uninstall(path=path)]
-    t.check("macOS: who is asked about approvals hears that the guard is untested there, with and without a terminal",
-            all(rc == 0 for rc, _ in results) and all("no is safer for now" in results[i][1] for i in (0, 2))
-            and "Ask the user" in results[0][1] and "Allow? [y/N]" in results[2][1], results)
+    t.check("macOS: asks about approvals, with and without a terminal",
+            all(rc == 0 for rc, _ in results) and "Ask the user" in results[0][1] and "Allow? [y/N]" in results[2][1], results)
     results = [t.install("--allow-tools", path=path), t.uninstall(path=path)]
     t.check("macOS: a Python older than 3.8 is passed over", all(rc == 0 for rc, _ in results), results)
 
