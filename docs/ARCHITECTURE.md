@@ -40,8 +40,10 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
                        key                          32-byte HMAC key, 0600
                        seen-<conversation>.json     ids already delivered (replay check)
                        sessions/<conversation>.json name + agy pid (the trusted session list)
+                       closed/<conversation>.json   name of a closed session (its mail is kept 24 h)
                        sessions/<conversation>.nag, .mail, .turn   last reminders of the hooks
                        sessions/<conversation>.read   read lock
+                       peers/<conversation>.json, .lock   a Copilot session and its "alive" lock (nothing creates one yet)
                        names/<name>                 name claim (one owner per name)
                        settings.json                the user's settings
 ```
@@ -75,10 +77,11 @@ receiver is idle**. What agy 1.6.1 allows (see [research/](research/)):
 
 **Discovery and liveness**: only MCP servers write session records, in `~/.config/agy-send-message/sessions/`. A
 session counts as live only while its pid is an `agy` process **and** that process holds the conversation's
-presence lock; its folder is asked from the system. Linux answers in `/proc`, macOS through its system library. Ended sessions are removed when anyone lists (record,
-name claim, inbox). Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
+presence lock; its folder is asked from the system. Linux answers in `/proc`, macOS through its system library. Every server looks for ended sessions every 2 s and closes
+them: the record moves to `closed/`, the name becomes free, and the waiting mail stays for 24 h in case the conversation is resumed. Names are claimed atomically (`names/<name>`, create-exclusive), so two live sessions never
 share one; on a disk that ignores upper and lower case, that includes names that differ only in case. `listening` = listener heartbeat in `/tmp` younger than 15 s (a hint only). One record per agy
-process: after `/new` the old conversation's record is removed and the name is kept. `list_agents` also shows a
+process: after `/new` the old conversation is closed in the same way and the name goes on. Several conversations on one agy process (a shared
+server) can't be told apart from `/new`: no mail is deleted, but only the newest one is reachable and one agent could read another's mail, so this isn't supported. `list_agents` also shows a
 short id per session, which `send_message` accepts.
 
 **When a lookup fails**: all lookups of processes are in `msgcode/processes.py` (on macOS, `macos.py`). A process counts as ended if there

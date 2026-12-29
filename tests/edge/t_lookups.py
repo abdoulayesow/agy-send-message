@@ -34,7 +34,7 @@ FILES, RECORD = session_files(PEER, "unsure"), m.records()[PEER]
 
 def while_unknown():
     listed = [a["name"] for a in m.live_agents()]
-    m.forget(PEER, RECORD)
+    m.retire(PEER, RECORD)
     return listed, m.claim_name("unsure", OTHER, os.getpid())
 
 

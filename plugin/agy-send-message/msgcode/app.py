@@ -7,8 +7,10 @@ from .signing import SIGNING_COMPLETE
 from .macos import MACOS_COMPLETE
 from .processes import PROCESSES_COMPLETE
 from .agy import AGY_COMPLETE
+from .trusted import TRUSTED_COMPLETE
 from .inbox import INBOX_COMPLETE
 from .listener import LISTENER_COMPLETE, wait
+from .peers import PEERS_COMPLETE
 from .registry import REGISTRY_COMPLETE
 from .session import SESSION_COMPLETE
 from .tools import TOOLS_COMPLETE

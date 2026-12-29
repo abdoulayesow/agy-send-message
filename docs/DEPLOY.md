@@ -89,7 +89,7 @@ The second session wakes up by itself and answers. If it doesn't, tell it "start
 | "Ask agy-web which port it uses." | Message sent; the reply wakes your session |
 | "Tell all the other sessions to commit their work." | One message to every other session |
 | "Call yourself agy-tech-lead." | Renames this session |
-| "Has agy-web read my message?" | Waiting, read, expired, not read (session ended) or unknown |
+| "Has agy-web read my message?" | Waiting (also for a closed session), read, expired, not read (session ended), read, then session ended, or unknown |
 
 **Update**: `agy-send-message update`. It downloads the newest release from GitHub into a temporary folder, runs its self-test
 and installs it. If something fails, it says so and which version is installed. It keeps the approval setting from step 3

@@ -72,7 +72,7 @@ restart()
 check("no reply: to all", tell(a, "all").startswith("Sent") and len(m.waiting(B, m.NOTE_RE)) == 1
       and len(m.waiting(C, m.NOTE_RE)) == 1 and not m.waiting(B))
 restart()
-a.sent = [(time.time(), B)] * m.PAIR_LIMIT
+a.sent = [(time.monotonic(), B)] * m.PAIR_LIMIT
 check("no reply: send limits apply", tell(a, "hop-b").startswith("Error: send limit"))
 restart()
 box = m.open_dir("inbox", A)

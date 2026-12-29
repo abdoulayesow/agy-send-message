@@ -253,6 +253,9 @@ check("mac lookups: the plugin takes them on macOS, and not on Linux", got == (s
 os.close(m.open_dir("inbox", OTHER))
 with open(os.path.join(m.ROOT, "inbox", OTHER, "1700000000.000000-0000000a.json"), "w"):
     pass
+os.close(m.open_dir("agents"))
+with open(os.path.join(m.ROOT, "agents", f"{OTHER}.json"), "w"):  # registered: else the listener doesn't report mail
+    pass
 code = ("seen = ['ctypes' in sys.modules]\nm.guard_hook(); seen.append('ctypes' in sys.modules)\n"
         "m.wait(); seen.append('ctypes' in sys.modules)\nprint(seen)")
 command = '{"toolCall": {"args": {"CommandLine": "python3 agy_send_message.py wait > f"}}}'

@@ -117,3 +117,9 @@ finally:
 """
 got = child("import json, os, subprocess, sys, time\n" + SESSIONS)
 check("another user's agy sessions don't count", got.stdout.strip() == "[true, []]", got.stdout + got.stderr)
+
+# Characters Python strips but a shell takes as part of the last word.
+odd_ends = [guard(W + end) for end in ("\v", "\f", "\r", "\xa0")]
+plain_ends = [guard(W + end) for end in (" ", "\t", "\n")]
+check("guard hook: only spaces, tabs and newlines may surround the listener command",
+      odd_ends == ["deny"] * 4 and plain_ends == [""] * 3, f"{odd_ends} {plain_ends}")

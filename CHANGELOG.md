@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.1 (2026-12-28)
+- **New message status "read, then session ended"**: the receiver read the message and is gone, so nobody can say from here whether it did the
+  work. Agents are told to check what was done before they ask again.
+- **Mail for a closed session is kept until it is 24 h old**, and delivered when you resume that conversation. Before, it was deleted as soon as another
+  session looked. The same after `/new`. New status "waiting (session closed, kept 24 h)". New messages to a closed session are refused, as before.
+- A resumed session gets back the name you gave it, unless another session took it meanwhile.
+- Conversations that share one agy server process no longer delete each other's waiting mail. Such a shared server is still not supported.
+- A second session in a folder with a very long name gets a name; before, "no free name".
+- The clock set back no longer blocks sending; before, the send and hop limits could stay on for about as long as the clock had moved.
+- `all.`, `user-` and the like are refused as names, as `all` and `user` are.
+- Deeply nested input no longer stops the message server.
+- The guard hook allows only spaces, tabs and newlines around the listener command.
+- The message format is unchanged. Until you restart them, sessions still on 0.10.0 can delete a closed session's mail.
+
 ## 0.10.0 (2026-12-26)
 - **macOS**, on Macs with Apple's chip or Intel. The offline tests pass on both; tested with live agy
   sessions on a Mac with Apple's chip ([results](docs/research/13-macos-and-send-to-all.md)).

@@ -55,14 +55,14 @@ killed in between delivers them again. At most 20 accepted per call, and none af
 since it last sent something (after sending, the next non-empty read starts a new batch). If the receiver is in the
 batch: 1 + the count of its last message. Otherwise 1 + the higher of the receiver's last count and the highest count in
 the batch; 1 if there is none. Messages sent before the user's last input in that session don't count, nor those read
-more than 1 h ago; `/new` and an agy restart clear all counts. Above the limit (12 by default) the message is refused.
+more than 1 h ago; `/new` and an agy restart clear all counts; after a clock was set back, a count read more than 60 s in the future is dropped at the next send or read. Above the limit (12 by default) the message is refused.
 Messages with `no_reply` are outside this: sent with `hops` 1, never refused for it, and ignored when counting.
 Only UTC times (`…Z`) not more than 60 s in the future count as the user's last input, and only the last 4 MB of the transcript are searched.
 After a kill between saving the ids and deleting the files, the next read reports those files as rejected. Messages without `hops` (before 0.7.2) are rejected.
 
 ## Wake protocol
 
-1. Listener loop (every 1 s): touch heartbeat `agents/<conv>.listen`; if `inbox/<conv>/` holds a file matching
+1. Listener loop (every 1 s): touch heartbeat `agents/<conv>.listen`; if the marker `agents/<conv>.json` exists and `inbox/<conv>/` holds a file matching
    `^\d{10}\.\d{6}-[0-9a-f]{8}\.json$`, print
    `agy-send-message listener: ended because <n> new message(s) from other agy sessions are waiting. …` and exit.
 2. agy wakes the idle agent with that output; the agent calls `read_messages`, answers, restarts the listener.
@@ -80,9 +80,11 @@ The sender remembers its last 20 messages in memory (gone after an agy restart; 
 | State | When |
 |---|---|
 | `read` | the id is in the receiver's `seen-<conv>.json`: the message was handed to its agent |
+| `read, then session ended` | the same, and the receiver has no session record now: whether it acted on the message is open. `read` again after a resume |
 | `waiting` | not there, and the file is in the receiver's inbox |
-| `expired` | the same, but older than 24 h: it will not be delivered |
-| `not read (session ended)` | no file, and the receiver has no session record any more |
+| `waiting (session closed, kept 24 h)` | the same, and the receiver has a closed record: delivered if it is resumed in time |
+| `expired` | like `waiting`, but older than 24 h: it will not be delivered |
+| `not read (session ended)` | no file, and the receiver has neither a session record nor a closed one |
 | `unknown` | none of these, for example a deleted file, a damaged seen list, or over 24 h old and no trace left |
 
 ## Session list (trusted)
@@ -92,7 +94,10 @@ The sender remembers its last 20 messages in memory (gone after an agy restart; 
 | Path | Content |
 |---|---|
 | `key` | signing key (0600) |
-| `sessions/<conv>.json` | `{"name", "pid", "updated"}` |
+| `sessions/<conv>.json` | `{"name", "pid", "version", "updated"}` (`version`: the plugin that wrote it) |
+| `closed/<conv>.json` | `{"name"}` of a closed conversation, plus `"agent": "copilot"` for a peer; its time is when it was closed |
+| `peers/<conv>.json` | a session of another agent (Copilot CLI): `{"name", "agent", "cwd", "version", "updated"}`. Nothing creates one yet |
+| `peers/<conv>.lock` | empty; the peer's message server holds a `flock` on it for as long as it runs |
 | `sessions/<conv>.nag` | empty; its time is the last listener reminder (Stop hook) |
 | `sessions/<conv>.mail` | hash of the waiting messages last reminded of (Stop hook) |
 | `sessions/<conv>.turn` | hash of the waiting messages last announced at a turn's start (only if the listener command isn't allowed) |
@@ -102,11 +107,26 @@ The sender remembers its last 20 messages in memory (gone after an agy restart; 
 | `seen-<conv>.json` | `{id: time}` of delivered messages (kept 48 h; 24 h before 0.9.0) |
 | `settings.json` | the user's settings, see [Limits](#limits) |
 
-When a message server starts, it deletes `.nag`, `.mail`, `.turn`, `.read` and `seen-` files older than 24 h whose conversation has no session record.
+When a message server starts, it deletes `.nag`, `.mail`, `.turn`, `.read` and `seen-` files older than 24 h whose conversation has no session, peer or
+closed record. It also deletes closed records older than 24 h, with their inboxes (never the inbox of a conversation that has a session or peer record).
 
 A session is live while `pid` is an `agy` process of this user **and** holds `~/.gemini/antigravity-cli/presence/<conv>.lock`.
-Its record is removed when the process is gone; its own server removes older conversations after `/new`. If the system can't tell, the
-session isn't listed and nothing is removed.
+When the process is gone, the next server that looks (each does every 2 s) closes the session; after `/new` its own server closes the older
+conversation. If the system can't tell, the session isn't listed and nothing is changed.
+
+Closing writes `closed/<conv>.json`, then removes marker, heartbeat, name claim, reminder files and, last, the session record. Inbox, seen list
+and read lock stay.
+
+A peer is live while its lock is held. A free or missing lock means it ended; any other answer (not a regular file, an error) means
+it can't be told: the peer isn't listed and nothing is changed. The lock is taken, probed and deleted only under `names.lock`.
+An ended peer is closed like an agy session, with its lock file removed last; a free lock file without a record is removed.
+A live or unknown peer keeps its name. Versions up to 0.10.0 delete a peer's `.read` and `seen-` files once they are over
+24 h old, which is harmless: messages that old have expired. A lock file counts even if its record can't be read. If `peers/` can't be read, agy sessions go on, but the cleanup at start
+deletes nothing, a claim whose owner has no session record stays, and no receiver without a closed record is shown as ended. If an id is in both folders, the session record counts.
+
+A closed session isn't listed and can't be sent to. When its conversation registers again, it gets its name back if that is free
+(a session that was given another name keeps that one; a default name of another folder counts as given), and the closed record is removed. If both records exist, the session record counts.
+Versions up to 0.10.0 don't know `closed/`: they delete an ended session they find in `sessions/`, with its inbox.
 
 ## Limits
 
@@ -114,7 +134,7 @@ session isn't listed and nothing is removed.
 |---|---|
 | Message size | 16,000 bytes |
 | Hops (messages in a chain without user input) | 12; setting `max_hops`, 2 to 30 |
-| Send rate (per sender session, reset on agy restart) | 30 per receiver, 60 total per 10 min (`all` counts once per receiver); settings `messages_per_session`, 1 to 60, and `messages_total`, 1 to 120 |
+| Send rate (per sender session, reset on agy restart) | 30 per receiver, 60 total per 10 min (`all` counts once per receiver; time the computer sleeps may not count); settings `messages_per_session`, 1 to 60, and `messages_total`, 1 to 120 |
 | Listener reminder (Stop hook) | every 30 min at most; setting `reminder_minutes`, 5 to 1440, 0 = never |
 | Accepted per `read_messages` call | 20, and none after 32,000 bytes of JSON-encoded text |
 | Message age | 24 h |

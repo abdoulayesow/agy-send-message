@@ -1,109 +1,144 @@
 """Which sessions exist and what they are called. Trusted records, changed only under one lock."""
-import contextlib, fcntl, os, re, stat, threading, time
+import os, re, stat, time
 
-from .base import CONV_RE, ID_LIKE, LISTEN_FRESH, NAME_RE, RESERVED, is_fresh
-from .files import key_dir, open_dir, read_json, remove, write_json
+from .base import CONV_RE, ID_LIKE, LISTEN_FRESH, NAME_RE, RESERVED, VERSION, is_fresh
+from .files import key_dir, open_dir, remove, write_json
 from .processes import working_folder
 from .agy import held, pid_alive
-from .inbox import drop_inbox
-
-_lock = threading.RLock()
-_lock_state = {"fd": None, "depth": 0}
-
-
-@contextlib.contextmanager
-def registry_lock():
-    """Serialise name claims and record changes across all message servers (flock on names.lock); re-entrant."""
-    with _lock:
-        if _lock_state["depth"] == 0:
-            dfd = key_dir()
-            try:
-                fd = os.open("names.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
-            finally:
-                os.close(dfd)
-            for _ in range(100):  # at most ~5 s: a suspended agy holding the lock must not freeze the others
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    time.sleep(0.05)
-            else:
-                os.close(fd)
-                raise SystemExit("agy-send-message: session list busy (another agy may be suspended); try again")
-            _lock_state["fd"] = fd
-        _lock_state["depth"] += 1
-        try:
-            yield
-        finally:
-            _lock_state["depth"] -= 1
-            if _lock_state["depth"] == 0:
-                os.close(_lock_state["fd"])  # closing releases the flock
-                _lock_state["fd"] = None
+from .trusted import named_records, registry_lock
+from .inbox import open_mailbox
+from .peers import drop_peer_lock, lone_peer_locks, peer_alive, peer_ids, peer_records, probed
 
 
 def records():
     """Trusted session records: conv -> {"name", "pid"} (not checked for liveness)."""
-    out = {}
-    dfd = key_dir("sessions")
+    return {conv: {"name": rec["name"], "pid": rec["pid"]} for conv, rec in named_records("sessions")
+            if isinstance(rec.get("pid"), int)}
+
+
+def recorded():
+    """(ids with a session record, a peer record or a peer lock file; whether the peers could be read). If they couldn't,
+    any other id may still be a peer."""
+    peers = peer_ids()
+    return set(records()) | (peers or set()), peers is not None
+
+
+def closed_records():
+    """Closed conversations, whose mail is kept: conv -> the name it had. None known if the folder is damaged."""
     try:
-        for f in os.listdir(dfd):
-            conv = f[:-5]
-            if f.endswith(".json") and CONV_RE.match(conv):
-                rec = read_json(dfd, f)
-                if rec and NAME_RE.match(str(rec.get("name", ""))) and isinstance(rec.get("pid"), int):
-                    out[conv] = {"name": rec["name"], "pid": rec["pid"]}
-    finally:
-        os.close(dfd)
-    return out
+        return {conv: rec["name"] for conv, rec in named_records("closed")}
+    except (OSError, SystemExit):  # listing sessions and registering must go on
+        return {}
 
 
 def write_record(conv, name, pid):
     dfd = key_dir("sessions")
     try:
-        write_json(dfd, f"{conv}.json", {"name": name, "pid": pid, "updated": time.time()})
+        write_json(dfd, f"{conv}.json", {"name": name, "pid": pid, "version": VERSION, "updated": time.time()})
     finally:
         os.close(dfd)
-    try:  # /tmp is sandbox-writable: a planted dir here must not block registration
-        afd = open_dir("agents")
-        try:
-            write_json(afd, f"{conv}.json", {"name": name})  # marker for the sandboxed listener only
-        finally:
-            os.close(afd)
-        os.close(open_dir("inbox", conv))
-    except (OSError, SystemExit):
-        pass
+    open_mailbox(conv, name)
 
 
-def forget(conv, rec, dead_only=True):
-    """Drop a session that ended (or was replaced by /new): record, name claim, marker, inbox."""
+def retire(conv, rec, replaced=False):
+    """Close a session that ended (pid unknown: not ended) or was replaced by another conversation of its process.
+    Its inbox, read lock and seen list stay for a resume. The closed record is written first and the session record
+    removed last: killed in between, the next look does it all again."""
     with registry_lock():
-        if records().get(conv) == rec and (pid_alive(rec["pid"]) is False or not dead_only):
-            _forget(conv, rec)
+        if records().get(conv) != rec or not (replaced or pid_alive(rec["pid"]) is False):
+            return
+        if not _close(conv, {"name": rec["name"]}):
+            if replaced:  # not closed, but don't wake a replaced one
+                remove_marker(conv)
+            return
+        dfd = key_dir("sessions")
+        try:
+            remove(dfd, f"{conv}.json")
+        finally:
+            os.close(dfd)
 
 
-def _forget(conv, rec):
-    dfd = key_dir("sessions")
+def retire_peer(conv, rec):
+    """Close a Copilot session whose server ended, as retire does; its lock file goes last."""
+    with probed(conv) as alive:
+        if alive is not False or (peer_records() or {}).get(conv) != rec:
+            return
+        # an agy session with the same id keeps everything: only the peer's own files go
+        if conv not in records() and not _close(conv, {"name": rec["name"], "agent": rec.get("agent")}):
+            return
+        dfd = key_dir("peers")
+        try:
+            remove(dfd, f"{conv}.json")
+        finally:
+            os.close(dfd)
+        drop_peer_lock(conv)
+
+
+def retire_ended_peers():
+    """Close all ended Copilot sessions, and remove free lock files left without a record. The registry lock is taken only
+    if there is something to look at."""
+    found = peer_records()
+    if found is None:
+        return
+    for conv, rec in found.items():
+        retire_peer(conv, rec)
+    for conv in lone_peer_locks(found):
+        with probed(conv) as alive:
+            now = peer_records()  # again, under the lock
+            if alive is False and now is not None and conv not in now:
+                drop_peer_lock(conv)
+
+
+def _close(conv, closed):
+    """What closing means for both kinds of session, before the record is removed. False: the closed record can't be
+    written (nowhere to keep the name), and nothing was removed."""
     try:
-        remove(dfd, f"{conv}.json")
-        remove(dfd, f"{conv}.nag")
-        remove(dfd, f"{conv}.mail")
-        remove(dfd, f"{conv}.read")
-        remove(dfd, f"{conv}.turn")
-    finally:
-        os.close(dfd)
+        dfd = key_dir("closed")
+        try:
+            write_json(dfd, f"{conv}.json", closed)
+        finally:
+            os.close(dfd)
+    except (OSError, SystemExit):
+        return False
+    remove_marker(conv)
     ndfd = key_dir("names")
     try:
-        if name_owner(ndfd, rec["name"]) == conv:
-            remove(ndfd, rec["name"])
+        if name_owner(ndfd, closed["name"]) == conv:
+            remove(ndfd, closed["name"])
     finally:
         os.close(ndfd)
-    afd = open_dir("agents")
+    dfd = key_dir("sessions")
+    try:
+        for suffix in ("nag", "mail", "turn"):
+            remove(dfd, f"{conv}.{suffix}")
+    finally:
+        os.close(dfd)
+    return True
+
+
+def remove_marker(conv):
+    """The listener's marker and heartbeat."""
+    try:  # /tmp is sandbox-writable: a damaged folder there must not stop the rest
+        afd = open_dir("agents")
+    except (OSError, SystemExit):
+        return
     try:
         remove(afd, f"{conv}.json")
         remove(afd, f"{conv}.listen")
     finally:
         os.close(afd)
-    drop_inbox(conv)
+
+
+def drop_closed(conv):
+    """This conversation is back: its closed record is no longer needed."""
+    try:
+        dfd = key_dir("closed")
+    except (OSError, SystemExit):  # registering must go on; a live record wins over a leftover anyway
+        return
+    try:
+        remove(dfd, f"{conv}.json")
+    finally:
+        os.close(dfd)
 
 
 def name_owner(ndfd, name):
@@ -136,8 +171,7 @@ def _claim_name(name, conv, pid):
                 owner = name_owner(ndfd, name)
                 if owner == conv:
                     return True
-                rec = records().get(owner) if owner else None
-                if rec and rec["name"].lower() == name.lower() and rec["pid"] != pid and pid_alive(rec["pid"]) is not False:
+                if owner and _is_kept(owner, name, pid):
                     return False
                 remove(ndfd, name)
                 continue
@@ -147,6 +181,20 @@ def _claim_name(name, conv, pid):
         return False
     finally:
         os.close(ndfd)
+
+
+def _is_kept(owner, name, pid):
+    """Whether another conversation's claim on name stands: a session that is alive, or may be, has it."""
+    rec = records().get(owner)
+    if rec:
+        return rec["name"].lower() == name.lower() and rec["pid"] != pid and pid_alive(rec["pid"]) is not False
+    peers = peer_records()
+    if peers is None:  # the owner may be a peer
+        return True
+    peer = peers.get(owner)
+    if peer and peer["name"].lower() != name.lower():
+        return False
+    return peer_alive(owner) is not False  # without a readable record it may be any name
 
 
 def release_name(name, conv):
@@ -159,29 +207,40 @@ def release_name(name, conv):
 
 
 def live_agents():
-    """Live sessions from the trusted records; ended ones are cleaned up."""
+    """Live sessions of both kinds from the trusted records; ended ones are closed."""
     out = []
     afd = open_dir("agents")
     try:
-        for conv, rec in sorted(records().items()):
+        agy = records()
+        for conv, rec in sorted(agy.items()):
             alive = pid_alive(rec["pid"])
             if alive is False:
-                forget(conv, rec)  # agy exited (its own server removes conversations replaced by /new)
+                retire(conv, rec)  # agy exited (its own server retires conversations replaced by /new)
             if not alive or not held(rec["pid"], conv):
                 continue  # not active or unknown right now: hide it, but keep its record, name and mail
-            try:
-                age = time.time() - os.stat(f"{conv}.listen", dir_fd=afd, follow_symlinks=False).st_mtime
-            except OSError:
-                age = None
             try:
                 cwd = working_folder(rec["pid"])
             except OSError:
                 cwd = "?"
-            out.append({"name": rec["name"], "cwd": re.sub(r"[\x00-\x1f\x7f]", "?", cwd)[:200], "conv": conv,
-                        "listening": age is not None and is_fresh(age, LISTEN_FRESH)})
+            out.append(_listed(afd, conv, rec["name"], "agy", cwd))
+        for conv, rec in sorted((peer_records() or {}).items()):
+            alive = peer_alive(conv)
+            if alive is False:
+                retire_peer(conv, rec)
+            if alive and conv not in agy:
+                out.append(_listed(afd, conv, rec["name"], "copilot", str(rec.get("cwd", "?"))))
     finally:
         os.close(afd)
     return out
+
+
+def _listed(afd, conv, name, agent, cwd):
+    try:
+        age = time.time() - os.stat(f"{conv}.listen", dir_fd=afd, follow_symlinks=False).st_mtime
+    except OSError:
+        age = None
+    return {"name": name, "agent": agent, "cwd": re.sub(r"[\x00-\x1f\x7f]", "?", cwd)[:200], "conv": conv,
+            "listening": age is not None and is_fresh(age, LISTEN_FRESH)}
 
 
 # Last on purpose: see app.py.

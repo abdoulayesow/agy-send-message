@@ -31,12 +31,12 @@ p = child("import time; m.Session.conversation = lambda self: None; "
 check("server start: old reminder files and seen lists deleted, others kept",
       not any(map(os.path.exists, stale)) and all(map(os.path.exists, keep)))
 
-# Dead agy process: entry and inbox pruned.
+# Dead agy process: off the list, its mail kept for a resume.
 DEAD = "11111111-0000-0000-0000-0000000000dd"
 m.write_record(DEAD, "dead", 4194303 if not m.pid_alive(4194303) else 4194302)
 m.write_json(m.open_dir("inbox", DEAD), "1700003000.000000-00000000.json", {"from": "x", "text": "lost"})
 gone = all(a["conv"] != DEAD for a in m.live_agents())
-check("dead session pruned, inbox removed", gone and not os.path.exists(os.path.join(m.ROOT, "inbox", DEAD)))
+check("dead session: off the list, its mail kept", gone and DEAD not in m.records() and len(m.waiting(DEAD)) == 1)
 
 m.AGENT_COMM = "agy"
 check("pid reuse guard: a non-agy pid is not alive", not m.pid_alive(os.getpid()))

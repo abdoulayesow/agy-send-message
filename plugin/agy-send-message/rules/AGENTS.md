@@ -17,4 +17,6 @@ tools, character for character (variations of it are blocked).
 - If the receiver has the next step (review, merge, accept, answer), send a normal message: it wakes them.
   Set `no_reply` to true only for news nobody has to act on: it doesn't wake that session, which sees it at
   its next turn. Never answer a message marked `"no_reply": true`.
+- Before you ask again for something a session has already read, check what was done (files, git): it may have
+  finished the work and ended before it could answer.
 - If a tool says the hop limit is reached, stop messaging and report to your user. Don't look for a way around it.

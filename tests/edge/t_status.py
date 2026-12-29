@@ -63,9 +63,24 @@ send(a, c, "to c")
 send(a, c, "read by c")
 [first] = [msg for msg in a.outbox if msg["text"] == "read by c"]
 m.seen_ids(C, {first["id"]: first["time"]})
-m.forget(C, m.records()[C], dead_only=False)
-check("status: receiver ended before reading", states()["to c"] == "not read (session ended)"
-      and states()["read by c"] == "read", states())
+CLOSED = "waiting (session closed, kept 24 h)"
+record = m.records()[C]
+m.retire(C, record, replaced=True)
+got = states()
+check("status: waiting for a closed session", got["to c"] == CLOSED and got["read by c"] == "read, then session ended", got)
+age("to c", 25 * 3600)
+check("status: expired if the closed session's message is too old", states()["to c"] == "expired", states())
+age("to c", -25 * 3600)
+m.write_record(C, record["name"], record["pid"])  # back, the closed record not yet removed
+got = states()
+check("status: a resumed session is live again", got["to c"] == "waiting" and got["read by c"] == "read", got)
+m.retire(C, record, replaced=True)
+os.remove(os.path.join(m.KEY_DIR, "closed", f"{C}.json"))
+m.drop_inbox(C)
+got = states()
+check("status: receiver ended before reading", got["to c"] == "not read (session ended)"
+      and got["read by c"] == "read, then session ended", got)
+check("status: the tool's text names the state of a closed session", CLOSED in m.TOOLS["list_agents"][1])
 
 for i in range(25):
     a.sent = []

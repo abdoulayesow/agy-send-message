@@ -31,20 +31,36 @@ def seen_ids(conv, update=None):
         os.close(dfd)
 
 
-def message_state(msg, receiver_exists):
-    """What became of a message this session sent. "read" comes from the receiver's trusted list; its inbox is in the
-    untrusted folder and only a hint. The list is looked at twice: the message may be read in between."""
+def message_state(msg, is_recorded, is_closed):
+    """What became of a message this session sent; the receiver has a session record, a closed one, or neither (a record
+    wins). "read" comes from its trusted list; its inbox is in the untrusted folder and only a hint. The list is looked
+    at twice: the message may be read in between."""
     conv, too_old = msg["to_conv"], msg["time"] <= time.time() - MAX_AGE
+    was_read = "read" if is_recorded else "read, then session ended"  # ended: whether it was acted on is open
+    waits = "waiting (session closed, kept 24 h)" if is_closed and not is_recorded else "waiting"
     try:
         if msg["id"] in seen_ids(conv):
-            return "read"
+            return was_read
         if os.path.lexists(f"{ROOT}/inbox/{conv}/{file_name(msg)}"):
-            return "expired" if too_old else "waiting"
+            return "expired" if too_old else waits
         if msg["id"] in seen_ids(conv):
-            return "read"
+            return was_read
     except SystemExit:  # its list is damaged
         return "unknown"
-    return "unknown" if receiver_exists or too_old else "not read (session ended)"
+    return "unknown" if is_recorded or is_closed or too_old else "not read (session ended)"
+
+
+def open_mailbox(conv, name):
+    """The marker for the sandboxed listener, and the inbox."""
+    try:  # /tmp is sandbox-writable: a planted dir here must not block registration
+        afd = open_dir("agents")
+        try:
+            write_json(afd, f"{conv}.json", {"name": name})
+        finally:
+            os.close(afd)
+        os.close(open_dir("inbox", conv))
+    except (OSError, SystemExit):
+        pass
 
 
 def file_name(msg):

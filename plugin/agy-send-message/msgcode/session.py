@@ -1,12 +1,13 @@
 """This agy session, as its message server sees it: conversation, name, hop counts."""
 import os, threading, time
 
-from .base import HOP_TTL, PRESENCE, ROOT, clean_name
+from .base import CLOCK_SLACK, HOP_TTL, PRESENCE, ROOT, clean_name
 from .files import key_dir
 from .signing import load_key
 from .processes import open_locks, working_folder
 from .agy import last_user_input, pid_alive
-from .registry import claim_name, forget, name_owner, records, registry_lock, write_record
+from .registry import claim_name, closed_records, drop_closed, name_owner, records, retire, write_record
+from .trusted import registry_lock
 
 
 class Session:
@@ -15,7 +16,7 @@ class Session:
     def __init__(self):
         self.agy_pid = os.getppid()
         self.name = None
-        self.sent = []  # (time, target conv)
+        self.sent = []  # (time.monotonic(), target conv)
         self.outbox = []  # this session's last messages, for their status: from_conv, to_conv, to, id, time, text
         self.seen = {}  # message id -> time, for replay checks
         self.unconfirmed = None  # messages read but not yet confirmed: (conv, inbox fd, lock fd, messages)
@@ -53,6 +54,9 @@ class Session:
         if self.hop_conv != conv:
             self.clear_hops(conv)
         now, typed = time.time(), last_user_input(conv) if self.hops else 0
+        # A read far in the future means the clock moved back: the user's typing could never be newer than it. Forgotten,
+        # not only skipped: it would count again once the clock has caught up.
+        self.hops = {c: h for c, h in self.hops.items() if now - h[2] > -CLOCK_SLACK}
         count = {c: h for c, (h, sent, read) in self.hops.items() if min(sent, read) >= typed and now - read < HOP_TTL}
         latest = max([count.get(c, 0) for c in self.batch] or [0])  # also covers A -> B -> C -> A
         return {t: 1 + (count[t] if t in self.batch and t in count else max(count.get(t, 0), latest)) for t in targets}
@@ -88,22 +92,33 @@ class Session:
             if not conv:
                 return None
             if conv != self.conv or not self.name or not self.intact(conv):
-                if self.name and claim_name(self.name, conv, self.agy_pid):
-                    name = self.name  # kept across /new
-                else:
-                    base = clean_name("agy-" + os.path.basename(self.cwd().rstrip("/")))
-                    name = next((n for n in [base] + [f"{base}-{i}" for i in range(2, 100)]
-                                 if claim_name(n, conv, self.agy_pid)), None)
-                    if not name:
-                        raise SystemExit("agy-send-message: no free name")
+                name = self.take_name(conv)
                 write_record(conv, name, self.agy_pid)
-                for old, rec in records().items():  # after /new: our older conversations end here
-                    if old != conv and rec["pid"] == self.agy_pid:
-                        forget(old, rec, dead_only=False)
+                drop_closed(conv)  # after the record: killed in between, the name is in one of the two
                 self.conv, self.name = conv, name
             elif not os.path.exists(f"{ROOT}/agents/{conv}.json"):
                 write_record(conv, self.name, self.agy_pid)  # marker deleted from /tmp: put it back
+            for old, rec in records().items():  # after /new: our older conversations end here (each time: it may have failed)
+                if old != conv and rec["pid"] == self.agy_pid:
+                    retire(old, rec, replaced=True)
             return conv
+
+    def take_name(self, conv):
+        """Claim a name for conv: our own (kept across /new), else the one this conversation had (a resume), else one
+        made from the folder. A name made from the folder gives way to one that was given."""
+        try:
+            folder = os.path.basename(self.cwd().rstrip("/"))
+        except OSError:  # deleted: a name we already have must not depend on it
+            folder = ""
+        base = clean_name("agy-" + folder)
+        # 37: leaves room for "-99" within the 40 characters of a name
+        defaults = [base] + [f"{base[:37]}-{i}" for i in range(2, 100)]
+        had = records().get(conv, {}).get("name") or closed_records().get(conv)
+        known = [had, self.name] if self.name in defaults and had not in defaults else [self.name, had]
+        name = next((n for n in known + defaults if n and claim_name(n, conv, self.agy_pid)), None)
+        if not name:
+            raise SystemExit("agy-send-message: no free name")
+        return name
 
     def intact(self, conv):
         """Our trusted record and name claim are still there (else re-register fully)."""
