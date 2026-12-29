@@ -9,7 +9,7 @@ from collections import Counter
 
 EDGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "edge")
 AT_ONCE = 4
-TOPIC_SECONDS = 120  # a topic that takes longer is stopped
+TOPIC_SECONDS = 300  # a topic that takes longer is stopped; "entry" took over 120 s on an Intel Mac
 POLL_SECONDS = 0.05
 # The topic's own folder is the only one added to the path: -I leaves it out.
 START = "import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name='__main__')"

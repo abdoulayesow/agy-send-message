@@ -28,11 +28,14 @@ check("peer: a message it has read counts as read, not as its session ended", '"
 
 other = agy_session(AGY2, None)
 refused = m.tool_set_name(other, {"name": "copilot"})
-with open(path("names", "Copilot"), "w") as f:  # as a disk that ignores case shows the claim
-    f.write(LIVE)
+ignores_case = saved("names", "Copilot")  # as on most Macs: this is the claim itself, not to be removed below
+if not ignores_case:
+    with open(path("names", "Copilot"), "w") as f:  # as a disk that ignores case shows the claim
+        f.write(LIVE)
 check("peer: its name is refused to an agy session, also in other letter case",
       refused.startswith("Error") and not m.claim_name("Copilot", AGY2, other.agy_pid) and claim("copilot") == LIVE, refused)
-os.remove(path("names", "Copilot"))
+if not ignores_case:
+    os.remove(path("names", "Copilot"))
 
 second = child(f"m.hold_peer_lock({LIVE!r})")
 check("peer: a second server with its id gets a clear error and the first keeps the lock",
