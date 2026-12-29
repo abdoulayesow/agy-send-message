@@ -95,3 +95,36 @@ finally:
     other_agy.kill()
     other_agy.wait()
 m.tool_set_name(me, {"name": "agy-a"})
+
+# A folder name longer than a name may be: a second session in it still gets one, with -2 at the end.
+long_agys = [subprocess.Popen(["sleep", "30"]) for _ in range(2)]
+longs = [Fake(f"44444444-0000-0000-0000-00000000000{i}", None) for i in range(2)]
+got = []
+for one, proc in zip(longs, long_agys):
+    one.agy_pid, one.cwd = proc.pid, lambda: "/x/" + "n" * 45
+    try:
+        one.register()
+    except SystemExit as e:
+        got.append(str(e))
+    got.append(one.name)
+answer = m.tool_set_name(longs[1], {"name": "long-b"}) if longs[1].name else "not registered"
+check("long folder name: a second session there gets a name and can change it",
+      len(set(got)) == 2 and all(n and m.NAME_RE.match(n) for n in got) and got[1].endswith("-2")
+      and answer.startswith("You are now long-b"), f"{got} {answer}")
+for proc in long_agys:
+    proc.kill()
+    proc.wait()
+m.live_agents()
+
+# A reserved word with punctuation behind it reads as that word; a session in "/" still gets a default name.
+refused = [m.tool_set_name(me, {"name": n}) for n in ("all.", "all-", "user.", "All_")]
+check("reserved names with punctuation behind them are refused", all("reserved" in x for x in refused)
+      and me.name == "agy-a", f"{refused} {me.name}")
+root_agy = subprocess.Popen(["sleep", "30"])
+rooted = Fake("55555555-0000-0000-0000-000000000000", None)
+rooted.agy_pid, rooted.cwd = root_agy.pid, lambda: "/"
+rooted.register()
+check("a session in the top folder still gets a name", rooted.name == "agy-", rooted.name)
+root_agy.kill()
+root_agy.wait()
+m.live_agents()

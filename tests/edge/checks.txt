@@ -30,6 +30,7 @@ short id prefix not accepted as a target
 5 sessions starting at once get 5 different names
 two readers: no duplicates, nothing lost
 deeply nested junk session record is ignored
+deeply nested input doesn't stop the message server
 reader skips a junk message and delivers the next
 planted heartbeat link: listener still announces mail
 planted heartbeat dir: listener still announces mail
@@ -37,12 +38,16 @@ planted heartbeat dir is moved aside
 read-only inbox repaired: message delivered
 message shows its age
 reserved names refused
+long folder name: a second session there gets a name and can change it
+reserved names with punctuation behind them are refused
+a session in the top folder still gets a name
 name check rejects a trailing newline
 listener refuses without conversation id
 old listener exits after its conversation is replaced
 /new: one entry per agy process, name kept
 hook is silent and safe outside agy
 guard hook: blocks the script except the exact listener command
+guard hook: only spaces, tabs and newlines may surround the listener command
 guard hook: another interpreter's listener command passes, only as a whole
 guard hook: fails closed only for input that may concern the plugin
 listener command names the Python in mcp_config.json
@@ -65,6 +70,9 @@ three sessions in a ring stop too
 an ended chain doesn't block answering a new request
 ... but the ended chain stays ended
 hop counts expire after an hour, also for a third session
+clock set back: the send limit still ends after 10 minutes
+clock set back: the next user input still resets the hop limit
+clock set back: the old hop counts don't return when the clock has caught up
 one read, two senders: only the ended chain is refused
 user typed while the 12th message was waiting: it may be answered
 an unrelated message in between doesn't restart a ring
@@ -113,7 +121,7 @@ escaped characters count towards the size of a read
 a waiting listener shows a fresh heartbeat
 inbox replaced while listening: new message still announced
 server start: old reminder files and seen lists deleted, others kept
-dead session pruned, inbox removed
+dead session: off the list, its mail kept
 pid reuse guard: a non-agy pid is not alive
 entry: the listener command names the entry file, not the package
 entry: guard allows the listener command and denies additions
@@ -146,7 +154,11 @@ status: over 24 h old and no trace: unknown
 ids of read messages are kept for 48 h
 messages older than 24 h are still rejected
 status: unknown if the receiver's list is damaged, no error
+status: waiting for a closed session
+status: expired if the closed session's message is too old
+status: a resumed session is live again
 status: receiver ended before reading
+status: the tool's text names the state of a closed session
 status: the last 20, newest first, shortened to one line each
 status: a new conversation starts without the old one's messages
 settings: no file, the defaults
@@ -202,3 +214,61 @@ macOS: an ended process counts as ended
 macOS: a user without processes has an empty list
 macOS: a descriptor closed meanwhile is skipped, not an error
 the tool's text says to ask the user instead of sending to all
+closed session: another session's look keeps its mail and name
+closed session: new mail to it is refused
+killed while closing: the next look finishes it, mail kept
+closed record can't be written: nothing removed, list and register still work
+resume: waiting mail delivered exactly once, custom name back
+resume before anyone looked: custom name and mail
+resume with the name taken meanwhile: another name, mail delivered
+resume: a leftover closed record is removed and doesn't change the name
+/new: the earlier conversation's mail is kept, the name goes on
+two conversations on one agy process: the first one's mail is still there
+kept mail: the listener reports it only once its conversation is registered
+resume inside an open agy: a given name replaces a default one, not another given one
+/new with an unwritable closed folder: no wake for the old conversation, closed later, mail kept
+status: right though the receiver is resumed at that moment
+/new after the session's folder was deleted: registered, name kept
+cleanup: a closed session and its mail are deleted after 24 h
+cleanup: a younger one keeps its mail, seen list and read lock
+cleanup: an old closed record of a live session leaves its inbox
+sweep: a message server closes ended sessions though nobody lists them
+a 0.10.0 session looking afterwards finds nothing to delete
+sweep: an error in it doesn't stop registering
+peer: listed with its agent and folder while its server holds the lock
+peer: an agy session's message lands signed in its inbox and is waiting
+peer: a message it has read counts as read, not as its session ended
+peer: its name is refused to an agy session, also in other letter case
+peer: a second server with its id gets a clear error and the first keeps the lock
+peer: closing a live one changes nothing
+peer server killed: closed with its agent, mail kept, name free
+peer: the name of an ended one is given to an agy session
+peer: restarted after a kill, it takes the lock again
+peer: a deleted lock file is noticed by its server and can be taken again
+peer: ended ones are closed by the message server's sweep
+peer killed while closing: the lock file outlives the record, and the next look finishes it
+peer killed at the last step of closing: the lock file left behind is removed
+a free lock file without a record is removed, a held one stays
+peer: closed record can't be written: nothing removed, listing still works
+cleanup: a live peer with an old leftover closed record keeps its inbox and seen list
+cleanup: a closed peer's mail goes after 24 h
+cleanup: a free lock file left by a closed peer doesn't keep its mail
+an agy session's record names its version
+peer: refused and probing calls leave no file open
+live peer with an unreadable record: keeps its name, waiting mail and seen list
+live peer with no record: keeps its name, waiting mail and seen list
+live peer: a claim on a name it no longer has is given away
+peer with the id of an agy session: listed once, and the agy session loses nothing
+peer: closing with an outdated record changes nothing
+agy session: closing with an outdated record changes nothing
+peer: a record written while the sweep looks keeps its lock file
+damaged peers folder: agy sessions still list, register and send
+damaged peers folder: cleanup deletes nothing and a peer's name stays
+damaged peers folder: status calls no receiver ended without knowing, and a closed one stays closed
+a server starting while another process probes waits for it and is not told it is open already
+peer with a folder for a lock: hidden, nothing changed, name kept
+peer with a folder for a lock: its server gets an error, the file stays, nothing is left open
+peer with a FIFO for a lock: hidden, nothing changed, name kept
+peer with a FIFO for a lock: its server gets an error, the file stays, nothing is left open
+peer with a link for a lock: hidden, nothing changed, name kept
+peer with a link for a lock: its server gets an error, the file stays, nothing is left open

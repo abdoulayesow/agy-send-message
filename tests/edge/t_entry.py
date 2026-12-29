@@ -87,6 +87,8 @@ check("entry: guard allows the listener command and denies additions",
 
 os.makedirs(os.path.join(MESSAGES, "inbox", ME), mode=0o700)
 open(os.path.join(MESSAGES, "inbox", ME, f"{time.time() - 300:.6f}-0000000a.json"), "w").close()
+os.makedirs(os.path.join(MESSAGES, "agents"), mode=0o700, exist_ok=True)
+open(os.path.join(MESSAGES, "agents", f"{ME}.json"), "w").close()  # registered: else the listener doesn't report mail
 with open(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
     json.dump({"permissions": {"allow": [f"command({WAIT})"]}}, f)
 event = json.dumps({"conversationId": ME, "invocationNum": 0, "terminationReason": "NO_TOOL_CALL"})

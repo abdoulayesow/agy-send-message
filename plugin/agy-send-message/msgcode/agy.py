@@ -1,7 +1,7 @@
 """All we know about agy's own files and processes: presence locks, transcript, settings, process names."""
 import calendar, json, os, re, stat, time
 
-from .base import AGENT_COMM, BRAIN, TRANSCRIPT_TAIL, WAIT_CMD
+from .base import AGENT_COMM, BRAIN, CLOCK_SLACK, TRANSCRIPT_TAIL, WAIT_CMD
 from .processes import arguments, open_locks, own_processes, process_info, working_folder
 
 
@@ -50,7 +50,7 @@ def last_user_input(conv):
             step = json.loads(line)
             if step["type"] == "USER_INPUT" and step["source"] == "USER_EXPLICIT":
                 at = calendar.timegm(time.strptime(re.sub(r"\.\d+Z\Z", "Z", step["created_at"]), "%Y-%m-%dT%H:%M:%SZ"))
-                if at <= time.time() + 60:
+                if at <= time.time() + CLOCK_SLACK:
                     return at
         except (ValueError, KeyError, TypeError, RecursionError):
             continue  # cut-off or unexpected line

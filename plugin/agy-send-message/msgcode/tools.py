@@ -7,7 +7,8 @@ from .settings import MAX_HOPS, PAIR_LIMIT, TOTAL_LIMIT
 from .signing import signature
 from .inbox import confirm_read, file_name, message_state, read_inbox
 from .listener import listener_note, own_listener_running
-from .registry import claim_name, live_agents, records, registry_lock, release_name, write_record
+from .registry import claim_name, closed_records, live_agents, recorded, release_name, write_record
+from .trusted import registry_lock
 
 
 def age_text(sec):
@@ -31,10 +32,14 @@ def sent_status(session, me):
     mine = [msg for msg in reversed(session.outbox) if msg["from_conv"] == me]
     if not mine:
         return ""
-    known = records()
+    (known, is_complete), closed = recorded(), closed_records()
+    again, is_complete_again = recorded()  # again: a receiver resumed between the two would be in neither
+    known |= again
+    if not (is_complete and is_complete_again):  # nobody is called ended without knowing it
+        known |= {msg["to_conv"] for msg in mine} - set(closed)
     return "\nYour last messages, newest first:\n" + "\n".join("- " + json.dumps(
-        {"to": msg["to"], "sent": age_text(time.time() - msg["time"]), "state": message_state(msg, msg["to_conv"] in known),
-         "text": msg["text"]}) for msg in mine)
+        {"to": msg["to"], "sent": age_text(time.time() - msg["time"]),
+         "state": message_state(msg, msg["to_conv"] in known, msg["to_conv"] in closed), "text": msg["text"]}) for msg in mine)
 
 
 def tool_send(session, args):
@@ -52,7 +57,7 @@ def tool_send(session, args):
         return error
     hops = {a["conv"]: 1 for a in targets} if no_reply else session.next_hops(me, [a["conv"] for a in targets])
     now = time.time()
-    error = limit_error(session, targets, hops, now)
+    error = limit_error(session, targets, hops)
     if error:
         return error
     done, failed = [], []
@@ -86,11 +91,12 @@ def find_targets(me, to):
     return None, f'Error: no single agent "{to}". Live agents: {names}. Use the id if names repeat.'
 
 
-def limit_error(session, targets, hops, now):
+def limit_error(session, targets, hops):
     """Why sending to these sessions would pass the hop or send limit, or None."""
     if max(hops.values()) > MAX_HOPS:
         return (f"Error: hop limit reached ({MAX_HOPS} messages between agents without your user). Nothing was sent. Stop "
                 "and report to your user; it resets when they type in this session.")
+    now = time.monotonic()  # not the wall clock: set back, it would keep the limit on
     session.sent = [(t, c) for t, c in session.sent if now - t < WINDOW]
     if len(session.sent) + len(targets) > TOTAL_LIMIT or any(
             sum(c == a["conv"] for _, c in session.sent) >= PAIR_LIMIT for a in targets):
@@ -102,7 +108,7 @@ def limit_error(session, targets, hops, now):
 def deliver(session, msg):
     """Sign the message and put it into the receiver's inbox; returns what went wrong, or None."""
     msg["sig"] = signature(session.signing_key(), msg)
-    session.sent.append((msg["time"], msg["to_conv"]))
+    session.sent.append((time.monotonic(), msg["to_conv"]))
     try:
         ifd = open_dir("inbox", msg["to_conv"])
         try:
@@ -181,7 +187,7 @@ def tool_set_name(session, args):
     name = clean_name(str(args.get("name", "")).strip()) if str(args.get("name", "")).strip() else ""
     if not conv:
         return "Error: this session has no conversation yet."
-    if not name or name.lower() in RESERVED or ID_LIKE.match(name):
+    if not name or name.rstrip("._-").lower() in RESERVED or ID_LIKE.match(name):  # "all." reads as "all"
         return f"Error: empty or reserved name (not allowed: {', '.join(sorted(RESERVED))}, or id-like names)."
     with session.lock, registry_lock():
         if name != session.name:
@@ -198,8 +204,9 @@ def tool_set_name(session, args):
 TOOLS = {
     "list_agents": (tool_list, "List the other agy sessions on this computer you can message. Returns your own "
                     "name, then one JSON record per session: name, id, state (listening or not), cwd. Then what became of "
-                    "your last messages: waiting, read, expired, not read (session ended) or unknown; the list starts empty "
-                    "after an agy restart and after /new.", {}),
+                    "your last messages: waiting, waiting (session closed, kept 24 h), read, expired, not read (session ended), "
+                    "read, then session ended (it may or may not have acted on it: check what was done before asking "
+                    "again) or unknown; the list starts empty after an agy restart and after /new.", {}),
     "send_message": (tool_send, "Send a message to another agy session (also how you reply). Arguments: to, message, "
                      "no_reply (optional). If you can't tell from list_agents which session is meant, ask your user "
                      "instead of sending. Send file paths, not file contents (max 16,000 bytes). "

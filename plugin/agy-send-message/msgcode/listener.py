@@ -37,7 +37,7 @@ def wait():
 
 
 def listen(conv):
-    """Wait until message files are in this conversation's inbox, then say so and exit (agy wakes the agent).
+    """Wait until message files are in this registered conversation's inbox, then say so and exit (agy wakes the agent).
     Never reads them: bodies and senders are only shown, verified, by read_messages."""
     afd, ifd = open_dir("agents"), open_dir("inbox", conv)
     beat = f"{conv}.listen"
@@ -60,7 +60,8 @@ def listen(conv):
         else:
             gone_since = None
             touch(afd, beat)
-        pending = [f for f in os.listdir(ifd) if MSG_RE.match(f)]
+        # Mail is kept for closed conversations too: waking one that isn't registered would repeat without end.
+        pending = [f for f in os.listdir(ifd) if MSG_RE.match(f)] if registered else []
         if not pending:
             time.sleep(1)
     remove(afd, beat)

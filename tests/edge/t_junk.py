@@ -58,3 +58,9 @@ check("name check rejects a trailing newline", m.NAME_RE.match("evil\n") is None
 p = child("m.wait()")
 check("listener refuses without conversation id", p.returncode != 0 and "background command" in p.stderr,
       p.stderr)
+
+# Deeply nested JSON on the server's input: that line is skipped, the next one is answered.
+ping = '{"jsonrpc":"2.0","id":7,"method":"ping"}'
+p = child("m.Session.conversation = lambda self: None; m.serve_mcp()", stdin="[" * 200000 + "\n" + ping + "\n")
+check("deeply nested input doesn't stop the message server", p.returncode == 0 and '"id": 7' in p.stdout,
+      p.stdout[-200:] + p.stderr[-300:])

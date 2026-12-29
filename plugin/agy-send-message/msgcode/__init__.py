@@ -1,7 +1,7 @@
 """agy-send-message's code; ../agy_send_message.py is the file agy starts, app.py lists what it can run.
 
-Modules import only from the ones before them: base, files, settings, signing, macos, processes, agy, inbox,
-listener, registry, session, tools, server, guard, hooks, app.
+Modules import only from the ones before them: base, files, settings, signing, macos, processes, agy, trusted,
+inbox, listener, peers, registry, session, tools, server, guard, hooks, app.
 
 Trusted data in ~/.config/agy-send-message/ (0700; agy's terminal sandbox, where it works, can't see it), written by the
 MCP servers and the Stop hook:
@@ -11,6 +11,7 @@ MCP servers and the Stop hook:
   sessions/<conv>.nag, .mail   Stop hook: last listener reminder, last set of messages reminded of
   sessions/<conv>.turn     turn-start hook: last set of messages announced (only if the user didn't allow the tools)
   sessions/<conv>.read     lock held while messages are read and confirmed
+  peers/<conv>.json, .lock a Copilot session; live while its message server holds the lock (peers.py)
   names/<name>             name claim (owner conversation): names are unique
   settings.json            the user's settings (settings.py)
   seen-<conv>.json         ids of delivered messages (replay check)

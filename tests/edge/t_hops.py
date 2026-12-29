@@ -54,7 +54,7 @@ while laps < 12 and not out.startswith("Error"):  # ring a -> b -> c -> a; a als
     laps += 1
 check("an unrelated message in between doesn't restart a ring", "hop limit" in out and laps <= 5, f"{laps} {out}")
 restart()
-a.sent = [(time.time(), "other")] * 60
+a.sent = [(time.monotonic(), "other")] * 60
 check("60 messages in total per 10 min", send(a, b).startswith("Error: send limit"))
 restart()
 chain(a, b)
@@ -123,4 +123,31 @@ before = len(os.listdir("/dev/fd"))
 for _ in range(20):
     m.last_user_input(A)
 check("transcript: a folder in its place leaks no file handles", len(os.listdir("/dev/fd")) == before)
+restart()
+
+# The computer's clock set back an hour, then time passes.
+real_time, real_monotonic = time.time, time.monotonic
+restart()
+filled = [send(a, b) for _ in range(m.PAIR_LIMIT)]
+blocked = send(a, b)
+try:
+    time.time, time.monotonic = lambda: real_time() - 3600, lambda: real_monotonic() + m.WINDOW + 60
+    again = send(a, b)
+finally:
+    time.time, time.monotonic = real_time, real_monotonic
+check("clock set back: the send limit still ends after 10 minutes", all(x.startswith("Sent") for x in filled)
+      and blocked.startswith("Error: send limit") and again.startswith("Sent"), f"{blocked} {again}")
+restart()
+chain(a, b)
+blocked = send(a, b)
+try:
+    time.time = lambda: real_time() - 3600
+    transcript(A, USER + (time.time(),))
+    again = send(a, b)
+finally:
+    time.time = real_time
+check("clock set back: the next user input still resets the hop limit", blocked.startswith("Error: hop limit")
+      and again.startswith("Sent"), again)
+later = send(a, b)  # the clock has caught up: the old counts look newer than the user's typing
+check("clock set back: the old hop counts don't return when the clock has caught up", later.startswith("Sent"), later)
 restart()

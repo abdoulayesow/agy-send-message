@@ -21,10 +21,13 @@ One small agy **plugin**: a few small Python files (standard library only), four
 no network (only the `update` command you run yourself goes online), no extra packages, and it never reads your Antigravity credentials. Messages are signed, so a
 sandboxed command can't fake a sender (see [Limits](#limits) for computers without agy's sandbox). (Called `agy-mail` before 0.6.0.)
 
-## New in 0.10.0
+## New in 0.10.1
 
-- **macOS**, on Macs with Apple's chip or Intel (offline tests pass on both; tested with live agy sessions on Apple's chip)
-- **Your agent asks you** when it can't tell which session you mean, instead of sending to all of them
+- **Close a session and resume it: waiting messages up to 24 h old are still there**, and so is the name you gave it
+- **New status "read, then session ended"**: your agent checks what was done before it asks again
+- Fixes from a break test: long folder names, a clock set back, conversations on one shared server deleting each other's mail
+
+New in 0.10.0: macOS, and your agent asks you when it can't tell which session you mean.
 
 All changes: [CHANGELOG.md](CHANGELOG.md). Coming from an older version: see **Update** below.
 
@@ -62,7 +65,7 @@ Ask your agent in plain words:
 | "Tell all the other sessions to commit their work." | One copy to every other session |
 | "Let agy-web know the build is done, no reply needed." | Doesn't wake that session or cost it a turn; it sees the news at its next turn |
 | "Call yourself agy-tech-lead." | Renames this session (default: `agy-<folder>`) |
-| "Has agy-web read my message?" | Status of this session's last 20 messages: waiting, read, expired, not read (session ended) or unknown |
+| "Has agy-web read my message?" | Status of this session's last 20 messages: waiting (also for a closed session), read, expired, not read (session ended), read, then session ended, or unknown |
 
 **Example: review when done.** Tell one session *"Call yourself agy-tech-lead; when someone asks for a review,
 read the files they name and reply with a thorough, unbiased review."* Then tell a developer session *"Build X.
@@ -120,7 +123,12 @@ Design and security model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Exact c
   and report to you. Typing in a session resets the count there ([details](docs/ARCHITECTURE.md#security-model)).
 - "Read" means the message was handed to the receiving agent, not that it acted on it. The list of your last messages
   starts empty after an agy restart and after `/new`.
-- A name given with "Call yourself …" is lost when that agy session is restarted: say it again.
+- Mail waiting for a session you close is kept until it is 24 h old and delivered if you resume that conversation; a restart of the computer can delete
+  it earlier. Nobody can send new messages to a closed session.
+- A name given with "Call yourself …" comes back when you resume that conversation within 24 h, unless another session has taken it
+  or you named the resuming session differently.
+- Several conversations on one shared agy server (`agy server run`, `agy --server`) are not supported: only one is reachable at a
+  time, and one agent could read another's messages.
 - Messages: up to 16,000 bytes; send file paths, not files. Per session: 30 messages to one session and 60 in
   total per 10 minutes ([settings](#settings); `all` counts once per receiver); up to 20 messages per read, fewer if they are long.
 - A message is deleted only after the agent got it. If a session is killed at that very moment, it can get the same

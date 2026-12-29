@@ -52,7 +52,7 @@ def guard_hook():
         cmd = call["args"]["CommandLine"]
         if not isinstance(cmd, str):
             raise ValueError("unexpected tool call shape")
-        if cmd.strip() != WAIT_CMD and not OTHER_WAIT_CMD.match(cmd) and runs_plugin(cmd):
+        if cmd.strip(" \t\n") != WAIT_CMD and not OTHER_WAIT_CMD.match(cmd) and runs_plugin(cmd):
             print(json.dumps(deny))
         elif changes_settings(cmd):
             print(json.dumps({"decision": "deny", "reason": "agy-send-message: its settings are for your user only."}))

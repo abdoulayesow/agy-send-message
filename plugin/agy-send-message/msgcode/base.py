@@ -1,7 +1,7 @@
 """Settings, limits and name patterns that several modules use. Imports no other module of the package."""
 import json, os, re, sys
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 ROOT = f"/tmp/agy-send-message-{os.getuid()}"
 KEY_DIR = os.path.expanduser("~/.config/agy-send-message")
 PRESENCE = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli/presence"))
@@ -18,6 +18,7 @@ MAX_FILE = 131072         # largest JSON file we will read (JSON can make a mess
 MAX_READ_BYTES = 32000    # a read_messages call takes no further message once it has this much text (as JSON)
 MAX_SEEN_FILE = 4 << 20   # seen-id list (trusted folder): ~90,000 ids
 WINDOW = 600              # seconds, for the send limits (settings.py)
+CLOCK_SLACK = 60          # seconds a recorded time may lie ahead of now; further ahead means the clock moved back
 HOP_TTL = 3600            # received hop counts are forgotten after this long
 TRANSCRIPT_TAIL = 4 << 20 # how much of agy's transcript is searched for the user's last input
 LISTEN_FRESH = 15         # heartbeat age that still counts as "listening"
